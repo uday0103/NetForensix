@@ -29,6 +29,8 @@ function App({ user, onSignOut }) {
   const [incidentMessageError, setIncidentMessageError] = useState(false);
   const [toast, setToast] = useState(null);
   const [selectedIncident, setSelectedIncident] = useState(null);
+  const [incidentSearch, setIncidentSearch] = useState('');
+  const [incidentSeverityFilter, setIncidentSeverityFilter] = useState('all');
   const [incidentNotes, setIncidentNotes] = useState([]);
   const [noteDraft, setNoteDraft] = useState('');
   const [loadingInvestigation, setLoadingInvestigation] = useState(false);
@@ -92,8 +94,8 @@ function App({ user, onSignOut }) {
     const { data, error } = await supabase.from('incidents')
       .select('id,title,description,severity,status,created_at,updated_at,resolved_at')
       .eq('user_id', user.id).order('created_at', { ascending: false }).limit(100);
-    if (error) setIncidentMessage('Could not load incidents: ' + error.message);
-    else setIncidents(data || []);
+    if (error) { setIncidentMessage('Could not load incidents: ' + error.message); setIncidentMessageError(true); }
+    else { setIncidents(data || []); setIncidentMessage(''); setIncidentMessageError(false); }
     setLoadingIncidents(false);
   }
 
@@ -102,22 +104,31 @@ function App({ user, onSignOut }) {
     setIncidentMessage('');
     setIncidentMessageError(false);
     try {
+      const normalizedSeverity = ['critical','high','medium','low'].includes(String(alert.severity || '').toLowerCase()) ? String(alert.severity).toLowerCase() : 'medium';
       const { data: incident, error } = await supabase.from('incidents').insert({
         user_id: user.id,
-        title: alert.title,
-        description: (alert.description || alert.detail || '') + '\n\nCreated from detection ' + alert.id + ' (' + alert.rule_id + ').',
-        severity: alert.severity,
+        title: alert.title || 'Investigation from detection',
+        description: (alert.description || alert.detail || '') + '\n\nCreated from detection ' + alert.id + ' (' + (alert.rule_id || 'unknown-rule') + ').',
+        severity: normalizedSeverity,
         status: 'open'
-      }).select('id').single();
+      }).select('id,title,description,severity,status,created_at,updated_at,resolved_at').single();
       if (error) throw error;
-      const { error: linkError } = await supabase.from('alerts').update({ incident_id: incident.id, status: 'triaged', triaged_at: new Date().toISOString() }).eq('id', alert.id).eq('user_id', user.id);
-      if (linkError) { await supabase.from('incidents').delete().eq('id', incident.id).eq('user_id', user.id); throw linkError; }
+      const { data: linkedAlert, error: linkError } = await supabase.from('alerts').update({ incident_id: incident.id, status: 'triaged', triaged_at: new Date().toISOString() }).eq('id', alert.id).eq('user_id', user.id).select('id').maybeSingle();
+      if (linkError) {
+        await supabase.from('incidents').delete().eq('id', incident.id).eq('user_id', user.id);
+        throw new Error('Incident was created but detection linking failed: ' + linkError.message);
+      }
+      if (!linkedAlert) {
+        await supabase.from('incidents').delete().eq('id', incident.id).eq('user_id', user.id);
+        throw new Error('No detection row was updated. Refresh Alerts and try again.');
+      }
       setIncidentMessage('Incident created and linked to detection.');
       setIncidentMessageError(false);
       setToast({ type: 'success', message: 'Incident created successfully.' });
+      setSelectedIncident(incident);
+      setIncidentNotes([]);
       await Promise.all([loadAlerts(), loadIncidents()]);
       setActive('Incidents');
-      window.setTimeout(() => document.getElementById('incidents')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
     } catch (error) {
       setIncidentMessageError(true);
       setIncidentMessage('Incident creation failed: ' + (error.message || 'Unknown database error'));
@@ -131,8 +142,8 @@ function App({ user, onSignOut }) {
     const { data, error } = await supabase.from('analyst_notes')
       .select('id,body,created_at').eq('incident_id', incident.id)
       .eq('user_id', user.id).order('created_at', { ascending: true });
-    if (error) setIncidentMessage('Could not load analyst notes: ' + error.message);
-    else setIncidentNotes(data || []);
+    if (error) { setIncidentMessage('Could not load analyst notes: ' + error.message); setIncidentMessageError(true); }
+    else { setIncidentNotes(data || []); setIncidentMessage(''); setIncidentMessageError(false); }
     setLoadingInvestigation(false);
   }
 
@@ -147,7 +158,10 @@ function App({ user, onSignOut }) {
       setIncidentNotes(current => [...current, data]);
       setNoteDraft('');
       setIncidentMessage('Analyst note saved.');
+      setIncidentMessageError(false);
+      setToast({ type: 'success', message: 'Analyst note saved.' });
     } catch (error) {
+      setIncidentMessageError(true);
       setIncidentMessage('Could not save note: ' + error.message);
     } finally { setIncidentBusy(null); }
   }
@@ -198,11 +212,16 @@ function App({ user, onSignOut }) {
   async function updateIncidentStatus(incidentId, status) {
     setIncidentBusy(incidentId);
     try {
-      const updates = { status: status === 'in_progress' ? 'investigating' : status, updated_at: new Date().toISOString(), resolved_at: ['resolved','closed'].includes(status) ? new Date().toISOString() : null };
-      const { error } = await supabase.from('incidents').update(updates).eq('id', incidentId).eq('user_id', user.id);
+      const normalizedStatus = status === 'in_progress' ? 'investigating' : status;
+      const updates = { status: normalizedStatus, updated_at: new Date().toISOString(), resolved_at: ['resolved','closed'].includes(normalizedStatus) ? new Date().toISOString() : null };
+      const { data, error } = await supabase.from('incidents').update(updates).eq('id', incidentId).eq('user_id', user.id).select('id,title,description,severity,status,created_at,updated_at,resolved_at').maybeSingle();
       if (error) throw error;
-      await loadIncidents();
+      if (!data) throw new Error('No incident was updated. Check ownership and row-level security policies.');
+      setIncidents(current => current.map(item => item.id === incidentId ? data : item));
+      setSelectedIncident(current => current?.id === incidentId ? data : current);
+      setToast({ type: 'success', message: 'Incident status updated to ' + normalizedStatus + '.' });
     } catch (error) {
+      setIncidentMessageError(true);
       setIncidentMessage('Status update failed: ' + error.message);
     } finally { setIncidentBusy(null); }
   }
