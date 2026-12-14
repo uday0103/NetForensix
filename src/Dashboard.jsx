@@ -4,7 +4,7 @@ import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowUpRight, Bell, ChevronDown,
   CircleHelp, Clock3, FileSearch, FileUp, Fingerprint, Gauge, LayoutDashboard,
   Network, Search, Shield, ShieldAlert, ShieldCheck, SlidersHorizontal,
-  UploadCloud, Wifi, X
+  UploadCloud, Wifi, X, Trash2
 } from 'lucide-react';
 
 const nav = [
@@ -39,6 +39,7 @@ function App({ user, onSignOut }) {
   const [uploadError, setUploadError] = useState(false);
   const [loadingCaptures, setLoadingCaptures] = useState(true);
   const [analyzingId, setAnalyzingId] = useState(null);
+  const [deletingCaptureId, setDeletingCaptureId] = useState(null);
   const [analysisResult, setAnalysisResult] = useState(null);
   const [analysisMessage, setAnalysisMessage] = useState('');
   const [analysisError, setAnalysisError] = useState(false);
@@ -266,6 +267,28 @@ function App({ user, onSignOut }) {
     } finally { setUploading(false); }
   }
 
+  async function deleteCapture(capture) {
+    if (!window.confirm('Delete "' + capture.original_filename + '" and its linked alerts, analysis records, and stored PCAP file? This cannot be undone.')) return;
+    setDeletingCaptureId(capture.id);
+    try {
+      const { error: storageError } = await supabase.storage.from('pcap-evidence').remove([capture.storage_path]);
+      if (storageError) throw storageError;
+      const { error: alertsError } = await supabase.from('alerts').delete().eq('capture_id', capture.id).eq('user_id', user.id);
+      if (alertsError) throw alertsError;
+      const { error: analysesError } = await supabase.from('analyses').delete().eq('capture_id', capture.id).eq('user_id', user.id);
+      if (analysesError) throw analysesError;
+      const { error: captureError } = await supabase.from('captures').delete().eq('id', capture.id).eq('user_id', user.id);
+      if (captureError) throw captureError;
+      setToast({ type: 'success', message: 'PCAP "' + capture.original_filename + '" and linked evidence deleted.' });
+      if (analysisResult?.filename === capture.original_filename) setAnalysisResult(null);
+      await Promise.all([loadCaptures(), loadAnalyses(), loadAlerts(), loadIncidents()]);
+    } catch (error) {
+      setToast({ type: 'error', message: 'Could not delete PCAP: ' + (error.message || 'Unknown error') });
+    } finally {
+      setDeletingCaptureId(null);
+    }
+  }
+
   async function analyzeCapture(capture) {
     setAnalysisMessage('');
     setAnalysisError(false);
@@ -365,7 +388,7 @@ function App({ user, onSignOut }) {
           <section className="panel activity-panel"><div className="panel-heading"><div><h2>Investigation workflow</h2><p>Core analysis pipeline</p></div><span className="live-pill"><i/> PIPELINE READY</span></div><div className="workflow">{[['01','Capture upload','Store evidence securely'],['02','Packet parsing','Extract protocol and flow metadata'],['03','Detection engine','Evaluate evidence against rules'],['04','Analyst review','Triage alerts and create incidents']].map(([n,t,d],i)=><div className="workflow-step" key={n}><div className="step-num">{n}</div><div><b>{t}</b><span>{d}</span></div>{i<3 && <div className="step-line"/>}</div>)}</div></section>
         </div>
 
-        <section className="panel captures-panel" id="captures"><div className="panel-heading"><div><h2>Recent PCAP evidence</h2><p>Files stored in your private account.</p></div><div className="table-actions"><button className="outline-button" onClick={loadCaptures}>Refresh</button>{captures.some(file=>file.original_filename.toLowerCase()==='ipv4frags.pcap') && <button className="outline-button" onClick={removeSampleCaptures} disabled={uploading}>Remove test captures</button>}</div></div><div className="table-wrap"><table><thead><tr><th>FILE</th><th>FORMAT</th><th>SIZE</th><th>STATUS</th><th>UPLOADED</th><th>ACTION</th></tr></thead><tbody>{loadingCaptures ? <tr><td colSpan="6" className="empty">Loading captures…</td></tr> : captures.length ? captures.map(file=><tr key={file.id}><td><div className="alert-title">{file.original_filename}</div><div className="alert-detail">{file.id.slice(0,8)}</div></td><td className="mono">{file.capture_format.toUpperCase()}</td><td className="mono">{(file.file_size_bytes/1024/1024).toFixed(2)} MB</td><td><span className="severity low">{file.status}</span></td><td className="mono muted">{new Date(file.uploaded_at).toLocaleString()}</td><td><button className="outline-button" onClick={()=>analyzeCapture(file)} disabled={!!analyzingId}>{analyzingId===file.id ? "Analyzing…" : "Analyze"}</button></td></tr>) : <tr><td colSpan="6" className="empty">No PCAP evidence uploaded yet.</td></tr>}</tbody></table></div><div className="table-footer"><span>{captures.length} stored capture(s)</span><span>Private bucket · Owner-only access</span></div></section>
+        <section className="panel captures-panel" id="captures"><div className="panel-heading"><div><h2>Recent PCAP evidence</h2><p>Files stored in your private account.</p></div><div className="table-actions"><button className="outline-button" onClick={loadCaptures}>Refresh</button>{captures.some(file=>file.original_filename.toLowerCase()==='ipv4frags.pcap') && <button className="outline-button" onClick={removeSampleCaptures} disabled={uploading}>Remove test captures</button>}</div></div><div className="table-wrap"><table><thead><tr><th>FILE</th><th>FORMAT</th><th>SIZE</th><th>STATUS</th><th>UPLOADED</th><th>ACTION</th></tr></thead><tbody>{loadingCaptures ? <tr><td colSpan="6" className="empty">Loading captures…</td></tr> : captures.length ? captures.map(file=><tr key={file.id}><td><div className="alert-title">{file.original_filename}</div><div className="alert-detail">{file.id.slice(0,8)}</div></td><td className="mono">{file.capture_format.toUpperCase()}</td><td className="mono">{(file.file_size_bytes/1024/1024).toFixed(2)} MB</td><td><span className="severity low">{file.status}</span></td><td className="mono muted">{new Date(file.uploaded_at).toLocaleString()}</td><td><div className="table-actions"><button className="outline-button" onClick={()=>analyzeCapture(file)} disabled={!!analyzingId || !!deletingCaptureId}>{analyzingId===file.id ? "Analyzing…" : "Analyze"}</button><button className="outline-button" onClick={()=>deleteCapture(file)} disabled={!!deletingCaptureId || !!analyzingId} title="Delete this PCAP and its linked records">{deletingCaptureId===file.id ? "Removing…" : <><Trash2 size={14}/> Remove</>}</button></div></td></tr>) : <tr><td colSpan="6" className="empty">No PCAP evidence uploaded yet.</td></tr>}</tbody></table></div><div className="table-footer"><span>{captures.length} stored capture(s)</span><span>Private bucket · Owner-only access</span></div></section>
         {(analysisMessage || analysisResult) && <section className="panel analysis-results"><div className="panel-heading"><div><h2>PCAP analysis result</h2><p>{analysisMessage}</p></div></div>
           {analysisError && <div className="upload-feedback error">{analysisMessage}</div>}
           {analysisResult && <>
