@@ -4,8 +4,8 @@ from io import BytesIO
 from typing import Any
 from urllib.parse import urlparse
 import os
-import time
-import threading
+import hashlib
+import json
 import urllib.error
 import urllib.request
 
@@ -39,25 +39,10 @@ app.add_middleware(
 MAX_BYTES = 50 * 1024 * 1024
 ANALYZE_RATE_LIMIT = int(os.getenv('ANALYZE_RATE_LIMIT', '12'))
 ANALYZE_RATE_WINDOW = int(os.getenv('ANALYZE_RATE_WINDOW', '60'))
-_rate_lock = threading.Lock()
-_rate_events: dict[str, list[float]] = {}
+if not 1 <= ANALYZE_RATE_LIMIT <= 100 or not 1 <= ANALYZE_RATE_WINDOW <= 3600:
+    raise RuntimeError("Invalid analysis rate limit configuration")
 
 
-def enforce_analysis_rate_limit(client_key: str, now: float | None = None) -> None:
-    """Best-effort per-process throttle; use shared edge limiting for multi-instance production."""
-    current = time.monotonic() if now is None else now
-    cutoff = current - ANALYZE_RATE_WINDOW
-    with _rate_lock:
-        events = [stamp for stamp in _rate_events.get(client_key, []) if stamp > cutoff]
-        if len(events) >= ANALYZE_RATE_LIMIT:
-            _rate_events[client_key] = events
-            raise HTTPException(429, 'Analysis rate limit reached. Wait before retrying.')
-        events.append(current)
-        _rate_events[client_key] = events
-        if len(_rate_events) > 5000:
-            for key in list(_rate_events)[:1000]:
-                if key != client_key:
-                    _rate_events.pop(key, None)
 SUPABASE_URL = os.getenv('SUPABASE_URL') or os.getenv('VITE_SUPABASE_URL', '')
 SUPABASE_KEY = os.getenv('SUPABASE_PUBLISHABLE_KEY') or os.getenv('VITE_SUPABASE_PUBLISHABLE_KEY', '')
 
@@ -68,6 +53,40 @@ def validate_supabase_configuration() -> None:
         raise HTTPException(503, 'Authentication verification is not securely configured on the API.')
     if not SUPABASE_KEY:
         raise HTTPException(503, 'Authentication verification is not configured on the API.')
+
+
+def enforce_analysis_rate_limit(user_id: str, client_ip: str, access_token: str) -> None:
+    """Atomic, shared per-user/IP rate limit stored in Supabase."""
+    client_key = hashlib.sha256((client_ip or "unknown").encode("utf-8")).hexdigest()
+    payload = json.dumps({
+        "p_client_key": client_key,
+        "p_limit": ANALYZE_RATE_LIMIT,
+        "p_window_seconds": ANALYZE_RATE_WINDOW,
+    }).encode("utf-8")
+    rpc_request = urllib.request.Request(
+        SUPABASE_URL.rstrip("/") + "/rest/v1/rpc/consume_analysis_rate_limit",
+        data=payload,
+        headers={
+            "apikey": SUPABASE_KEY,
+            "Authorization": "Bearer " + access_token,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(rpc_request, timeout=8) as response:
+            allowed = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise HTTPException(401, "Supabase session is invalid or expired.")
+        raise HTTPException(503, "Rate-limit service is temporarily unavailable.")
+    except (urllib.error.URLError, TimeoutError, ValueError, UnicodeDecodeError):
+        raise HTTPException(503, "Rate-limit service is temporarily unavailable.")
+    if allowed is not True:
+        if allowed is False:
+            raise HTTPException(429, "Analysis rate limit reached. Wait before retrying.")
+        raise HTTPException(503, "Rate-limit service returned an invalid response.")
 
 
 def require_authenticated_user(request: Request) -> dict[str, Any]:
@@ -109,7 +128,8 @@ def health():
 async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
     user = require_authenticated_user(request)
     client_host = request.client.host if request.client else 'unknown'
-    enforce_analysis_rate_limit(str(user.get('id')) + ':' + client_host)
+    access_token = request.headers.get('authorization', '').split(' ', 1)[1].strip()
+    enforce_analysis_rate_limit(str(user.get('id')), client_host, access_token)
     name = (file.filename or "").lower()
     if not name.endswith((".pcap", ".pcapng")):
         raise HTTPException(400, "Only .pcap and .pcapng files are supported.")
