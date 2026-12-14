@@ -65,7 +65,7 @@ function App({ user, onSignOut }) {
     if (!user?.id) return;
     setLoadingAlerts(true);
     const { data, error } = await supabase.from('alerts')
-      .select('id,title,description,severity,source_ip,destination_ip,status,created_at,rule_id,capture_id,incident_id,analysis_id,evidence,triaged_at')
+      .select('id,title,description,severity,source_ip,destination_ip,status,created_at,rule_id,capture_id,incident_id,analysis_id,evidence,triaged_at,mitre_tactic,mitre_technique')
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
       .limit(100);
@@ -336,7 +336,7 @@ function App({ user, onSignOut }) {
         user_id: user.id,
         capture_id: capture.id,
         status: 'completed',
-        engine_version: '0.2.0',
+        engine_version: '0.3.0',
         started_at: now,
         completed_at: now,
         packet_count: result.packet_count,
@@ -355,7 +355,6 @@ function App({ user, onSignOut }) {
         confidence: Math.round((f.confidence || 0) * 100),
         mitre_tactic: f.mitre_tactic || null,
         mitre_technique: f.mitre_technique || null,
-        destination_ip: f.destination_ip || null,
         source_ip: f.source_ip || null,
         destination_ip: f.destination_ip || null,
         evidence: f.evidence || {}
@@ -468,7 +467,7 @@ function App({ user, onSignOut }) {
           </div>}
         </section>
         </>}
-        <footer>NETFORENSIX <span>•</span> Turning Network Traffic into Security Intelligence <span className="footer-right">Build v0.2.0 · Scapy analysis</span></footer>
+        <footer>NETFORENSIX <span>•</span> Turning Network Traffic into Security Intelligence <span className="footer-right">Build v0.3.0 · Scapy analysis</span></footer>
       </section>
     </main>
     {toast && <div className={'app-toast ' + toast.type} role="status"><span>{toast.message}</span><button onClick={() => setToast(null)} aria-label="Dismiss notification"><X size={15}/></button></div>}
