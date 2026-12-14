@@ -10,6 +10,7 @@ create table if not exists private.analysis_rate_limits (
   primary key (user_id, client_key, window_start)
 );
 alter table private.analysis_rate_limits enable row level security;
+drop policy if exists analysis_rate_limits_owner on private.analysis_rate_limits;
 create policy analysis_rate_limits_owner on private.analysis_rate_limits for all to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
 revoke all on table private.analysis_rate_limits from public, anon;
 grant usage on schema private to authenticated;
@@ -51,6 +52,11 @@ end;
 $$;
 revoke all on function public.consume_analysis_rate_limit(text, integer, integer) from public, anon;
 grant execute on function public.consume_analysis_rate_limit(text, integer, integer) to authenticated;
+
+alter table public.analyst_notes drop constraint if exists analyst_notes_body_length_check;
+alter table public.incidents drop constraint if exists incidents_title_length_check;
+alter table public.incidents drop constraint if exists incidents_description_length_check;
+alter table public.captures drop constraint if exists captures_filename_length_check;
 
 alter table public.analyst_notes
   add constraint analyst_notes_body_length_check check (char_length(body) between 1 and 5000);
