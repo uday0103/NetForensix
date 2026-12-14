@@ -19,7 +19,7 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type"],
 )
-MAX_BYTES = 4 * 1024 * 1024
+MAX_BYTES = 50 * 1024 * 1024
 SUPABASE_URL = os.getenv('SUPABASE_URL') or os.getenv('VITE_SUPABASE_URL', '')
 SUPABASE_KEY = os.getenv('SUPABASE_PUBLISHABLE_KEY') or os.getenv('VITE_SUPABASE_PUBLISHABLE_KEY', '')
 
@@ -62,7 +62,7 @@ async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[s
     if not content:
         raise HTTPException(400, "The uploaded capture is empty.")
     if len(content) > MAX_BYTES:
-        raise HTTPException(413, "Capture exceeds the 4 MB serverless analysis limit.")
+        raise HTTPException(413, "Capture exceeds the 50 MB analysis limit.")
     try:
         packets = rdpcap(BytesIO(content))
     except Exception:
@@ -128,6 +128,9 @@ async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[s
                 "source_ip": source,
                 "evidence": {"distinct_targets": sorted(targets), "target_count": len(targets)},
                 "confidence": 0.85,
+                "destination_ip": sorted(targets)[0].split(":")[0],
+                "mitre_tactic": "Discovery",
+                "mitre_technique": "T1046",
             })
     if len(dns_queries) >= 20:
         findings.append({
@@ -137,6 +140,36 @@ async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[s
             "description": f"Capture contains {len(dns_queries)} distinct DNS query names.",
             "evidence": {"distinct_query_count": len(dns_queries)},
             "confidence": 0.6,
+            "mitre_tactic": "Command and Control",
+            "mitre_technique": "T1071.004",
+        })
+
+    # Heuristic indicator for unusually long DNS labels; validate against the environment baseline.
+    long_dns_names = [name for name in dns_queries if any(len(label) >= 45 for label in name.split("."))]
+    if len(long_dns_names) >= 5:
+        findings.append({
+            "rule_id": "NET-DNS-LONG-LABEL-001",
+            "severity": "medium",
+            "title": "Unusually long DNS labels observed",
+            "description": f"{len(long_dns_names)} distinct DNS names contain labels of 45 or more characters; this can occur in tunneling, tracking, or legitimate applications.",
+            "evidence": {"matching_names": long_dns_names[:20], "matching_name_count": len(long_dns_names)},
+            "confidence": 0.55,
+            "mitre_tactic": "Command and Control",
+            "mitre_technique": "T1071.004",
+        })
+
+    # HTTP request metadata is not proof of exploitation; flag sensitive administrative paths for review.
+    sensitive_http = [item for item in http_requests if any(path in item["request"].lower() for path in ("/admin", "/wp-admin", "/.env", "/phpmyadmin", "../"))]
+    if sensitive_http:
+        findings.append({
+            "rule_id": "NET-HTTP-SENSITIVE-PATH-001",
+            "severity": "low",
+            "title": "Sensitive HTTP path requested",
+            "description": f"{len(sensitive_http)} HTTP request(s) targeted administrative or commonly probed paths.",
+            "evidence": {"requests": sensitive_http[:20], "request_count": len(sensitive_http)},
+            "confidence": 0.5,
+            "mitre_tactic": "Initial Access",
+            "mitre_technique": "T1190",
         })
 
     return {
