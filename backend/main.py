@@ -1,0 +1,127 @@
+from collections import Counter, defaultdict
+from datetime import datetime, timezone
+from io import BytesIO
+from typing import Any
+import ipaddress
+import os
+
+from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from scapy.all import DNS, DNSQR, IP, IPv6, TCP, UDP, Raw, rdpcap
+
+app = FastAPI(title="NetForensix Analysis API", version="0.1.0")
+allowed_origins = os.getenv("ALLOWED_ORIGINS", "https://net-forensix.vercel.app").split(",")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in allowed_origins if origin.strip()],
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
+MAX_BYTES = 50 * 1024 * 1024
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "netforensix-analysis", "version": app.version}
+
+@app.post("/analyze")
+async def analyze_pcap(file: UploadFile = File(...)) -> dict[str, Any]:
+    name = (file.filename or "").lower()
+    if not name.endswith((".pcap", ".pcapng")):
+        raise HTTPException(400, "Only .pcap and .pcapng files are supported.")
+    content = await file.read(MAX_BYTES + 1)
+    if not content:
+        raise HTTPException(400, "The uploaded capture is empty.")
+    if len(content) > MAX_BYTES:
+        raise HTTPException(413, "Capture exceeds the 50 MB limit.")
+    try:
+        packets = rdpcap(BytesIO(content))
+    except Exception:
+        raise HTTPException(422, "Unable to parse this capture. Check that it is a valid PCAP/PCAPNG file.")
+
+    protocols = Counter()
+    src_ips = Counter()
+    dst_ips = Counter()
+    conversations = Counter()
+    dns_queries = Counter()
+    syn_targets = defaultdict(set)
+    http_requests = []
+    timestamps = []
+    for packet in packets:
+        if hasattr(packet, "time"):
+            try: timestamps.append(float(packet.time))
+            except (TypeError, ValueError): pass
+        if IP in packet:
+            src, dst = packet[IP].src, packet[IP].dst
+        elif IPv6 in packet:
+            src, dst = packet[IPv6].src, packet[IPv6].dst
+        else:
+            src = dst = None
+        if src: src_ips[src] += 1
+        if dst: dst_ips[dst] += 1
+        if TCP in packet:
+            protocols["TCP"] += 1
+            tcp = packet[TCP]
+            if src and dst:
+                conversations[f"{src}:{tcp.sport} → {dst}:{tcp.dport}"] += 1
+            if src and dst and int(tcp.flags) & 0x02 and not (int(tcp.flags) & 0x10):
+                syn_targets[src].add(f"{dst}:{tcp.dport}")
+            if Raw in packet and (tcp.dport in (80, 8080, 8000) or tcp.sport in (80, 8080, 8000)):
+                try:
+                    payload = bytes(packet[Raw].load).decode("utf-8", "replace")
+                    first = payload.splitlines()[0][:300] if payload else ""
+                    if first.startswith(("GET ", "POST ", "PUT ", "DELETE ", "HEAD ")):
+                        http_requests.append({"source_ip": src, "destination_ip": dst, "request": first})
+                except Exception: pass
+        elif UDP in packet:
+            protocols["UDP"] += 1
+            udp = packet[UDP]
+            if udp.sport == 53 or udp.dport == 53:
+                protocols["DNS"] += 1
+        elif packet.haslayer("ICMP") or packet.haslayer("ICMPv6"):
+            protocols["ICMP"] += 1
+        else:
+            protocols["OTHER"] += 1
+        if DNS in packet and packet[DNS].qd and DNSQR in packet:
+            try:
+                qname = packet[DNSQR].qname.decode("utf-8", "replace").rstrip(".")
+                if qname: dns_queries[qname] += 1
+            except Exception: pass
+
+    findings = []
+    for source, targets in syn_targets.items():
+        if len(targets) >= 5:
+            findings.append({
+                "rule_id": "NET-PORT-SWEEP-001",
+                "severity": "high",
+                "title": "Possible TCP port sweep",
+                "description": f"{source} sent initial TCP SYN packets to {len(targets)} distinct destination ports.",
+                "source_ip": source,
+                "evidence": {"distinct_targets": sorted(targets), "target_count": len(targets)},
+                "confidence": 0.85,
+            })
+    if len(dns_queries) >= 20:
+        findings.append({
+            "rule_id": "NET-DNS-VOLUME-001",
+            "severity": "medium",
+            "title": "High DNS query diversity",
+            "description": f"Capture contains {len(dns_queries)} distinct DNS query names.",
+            "evidence": {"distinct_query_count": len(dns_queries)},
+            "confidence": 0.6,
+        })
+
+    return {
+        "filename": file.filename,
+        "packet_count": len(packets),
+        "capture_bytes": len(content),
+        "capture_start": datetime.fromtimestamp(min(timestamps), timezone.utc).isoformat() if timestamps else None,
+        "capture_end": datetime.fromtimestamp(max(timestamps), timezone.utc).isoformat() if timestamps else None,
+        "protocol_summary": dict(protocols.most_common()),
+        "top_source_ips": [{"ip": ip, "packets": count} for ip, count in src_ips.most_common(10)],
+        "top_destination_ips": [{"ip": ip, "packets": count} for ip, count in dst_ips.most_common(10)],
+        "top_conversations": [{"conversation": flow, "packets": count} for flow, count in conversations.most_common(15)],
+        "dns_queries": [{"domain": domain, "queries": count} for domain, count in dns_queries.most_common(25)],
+        "http_requests": http_requests[:25],
+        "findings": findings,
+        "analysis_note": "Rule-based triage output. Findings require analyst validation; absence of findings does not establish that traffic is benign.",
+    }
