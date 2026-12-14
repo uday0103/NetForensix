@@ -22,6 +22,10 @@ NetForensix is a web-based SOC investigation workspace for authorized PCAP/PCAPN
 - Live dashboard metrics derived from saved captures, analyses, alerts, and incidents.
 - Explicit cleanup control for the known `ipv4frags.pcap` test uploads.
 
+- SOC reports dashboard with severity and incident lifecycle summaries plus CSV alert export.
+- Incident list filtering by severity and lifecycle status.
+- Best-effort per-user/client analysis API throttle: 12 requests per 60 seconds by default.
+
 ## Architecture
 
 - **Frontend:** React + Vite
