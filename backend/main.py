@@ -9,8 +9,9 @@ import urllib.request
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from scapy.all import DNS, DNSQR, IP, IPv6, TCP, UDP, Raw, rdpcap
+from backend.detection_rules import detect_horizontal_sweeps
 
-app = FastAPI(title="NetForensix Analysis API", version="0.1.0")
+app = FastAPI(title="NetForensix Analysis API", version="0.2.0")
 allowed_origins = os.getenv("ALLOWED_ORIGINS", "https://net-forensix.vercel.app").split(",")
 app.add_middleware(
     CORSMiddleware,
@@ -74,6 +75,7 @@ async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[s
     conversations = Counter()
     dns_queries = Counter()
     syn_targets = defaultdict(set)
+    syn_hosts_by_source_port = defaultdict(set)
     http_requests = []
     timestamps = []
     for packet in packets:
@@ -95,6 +97,7 @@ async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[s
                 conversations[f"{src}:{tcp.sport} → {dst}:{tcp.dport}"] += 1
             if src and dst and int(tcp.flags) & 0x02 and not (int(tcp.flags) & 0x10):
                 syn_targets[src].add(f"{dst}:{tcp.dport}")
+                syn_hosts_by_source_port[(src, tcp.dport)].add(dst)
             if Raw in packet and (tcp.dport in (80, 8080, 8000) or tcp.sport in (80, 8080, 8000)):
                 try:
                     payload = bytes(packet[Raw].load).decode("utf-8", "replace")
@@ -132,6 +135,8 @@ async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[s
                 "mitre_tactic": "Discovery",
                 "mitre_technique": "T1046",
             })
+    findings.extend(detect_horizontal_sweeps(syn_hosts_by_source_port))
+
     if len(dns_queries) >= 20:
         findings.append({
             "rule_id": "NET-DNS-VOLUME-001",
