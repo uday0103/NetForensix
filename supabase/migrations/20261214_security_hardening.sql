@@ -9,7 +9,11 @@ create table if not exists private.analysis_rate_limits (
   request_count integer not null default 0 check (request_count >= 0),
   primary key (user_id, client_key, window_start)
 );
-revoke all on table private.analysis_rate_limits from public, anon, authenticated;
+alter table private.analysis_rate_limits enable row level security;
+create policy analysis_rate_limits_owner on private.analysis_rate_limits for all to authenticated using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+revoke all on table private.analysis_rate_limits from public, anon;
+grant usage on schema private to authenticated;
+grant select, insert, update, delete on table private.analysis_rate_limits to authenticated;
 
 create or replace function public.consume_analysis_rate_limit(
   p_client_key text,
@@ -17,7 +21,7 @@ create or replace function public.consume_analysis_rate_limit(
   p_window_seconds integer default 60
 ) returns boolean
 language plpgsql
-security definer
+security invoker
 set search_path = ''
 as $$
 declare
@@ -41,7 +45,7 @@ begin
   do update set request_count = private.analysis_rate_limits.request_count + 1
   returning request_count into v_count;
   delete from private.analysis_rate_limits
-  where window_start < now() - interval '2 hours';
+  where user_id = v_user_id and window_start < now() - interval '2 hours';
   return v_count <= p_limit;
 end;
 $$;
