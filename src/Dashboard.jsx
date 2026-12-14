@@ -50,7 +50,7 @@ function App({ user, onSignOut }) {
   async function loadCaptures() {
     if (!user?.id) return;
     setLoadingCaptures(true);
-    const { data, error } = await supabase.from('captures').select('id,original_filename,storage_path,file_size_bytes,capture_format,status,uploaded_at').eq('user_id', user.id).order('uploaded_at', { ascending: false }).limit(20);
+    const { data, error } = await supabase.from('captures').select('id,original_filename,storage_path,file_size_bytes,capture_format,status,uploaded_at').eq('user_id', user.id).order('uploaded_at', { ascending: false }).limit(500);
     if (error) { setUploadError(true); setUploadMessage('Could not load capture history: ' + error.message); }
     else setCaptures(data || []);
     setLoadingCaptures(false);
@@ -106,7 +106,7 @@ function App({ user, onSignOut }) {
       }).select('id').single();
       if (error) throw error;
       const { error: linkError } = await supabase.from('alerts').update({ incident_id: incident.id, status: 'triaged', triaged_at: new Date().toISOString() }).eq('id', alert.id).eq('user_id', user.id);
-      if (linkError) throw linkError;
+      if (linkError) { await supabase.from('incidents').delete().eq('id', incident.id).eq('user_id', user.id); throw linkError; }
       setIncidentMessage('Incident created and linked to detection.');
       await Promise.all([loadAlerts(), loadIncidents()]);
     } catch (error) {
@@ -213,7 +213,9 @@ function App({ user, onSignOut }) {
       const contentType = selectedFile.type || (ext === 'pcapng' ? 'application/x-pcapng' : 'application/vnd.tcpdump.pcap');
       const { data: stored, error: storageError } = await supabase.storage.from('pcap-evidence').upload(path, selectedFile, { contentType, cacheControl: '3600', upsert: false });
       if (storageError) throw storageError;
-      const { data: record, error: dbError } = await supabase.from('captures').insert({ user_id: user.id, original_filename: filename, storage_path: stored.path, file_size_bytes: selectedFile.size, capture_format: ext, status: 'uploaded' }).select('id,original_filename,storage_path,file_size_bytes,capture_format,status,uploaded_at').single();
+      const digest = await crypto.subtle.digest('SHA-256', await selectedFile.arrayBuffer());
+      const fileSha256 = Array.from(new Uint8Array(digest)).map(byte => byte.toString(16).padStart(2, '0')).join('');
+      const { data: record, error: dbError } = await supabase.from('captures').insert({ user_id: user.id, original_filename: filename, storage_path: stored.path, file_size_bytes: selectedFile.size, file_sha256: fileSha256, capture_format: ext, status: 'uploaded' }).select('id,original_filename,storage_path,file_size_bytes,capture_format,status,uploaded_at').single();
       if (dbError) {
         await supabase.storage.from('pcap-evidence').remove([stored.path]);
         throw dbError;
@@ -281,7 +283,7 @@ function App({ user, onSignOut }) {
       await supabase.from('captures').update({ status: 'completed' }).eq('id', capture.id).eq('user_id', user.id);
       setAnalysisResult({ ...result, analysis_id: analysis.id, alerts_saved: alertRows.length });
       setAnalysisMessage('Analysis completed. Results and detections were saved to your workspace.');
-      await Promise.all([loadCaptures(), loadAlerts(), loadIncidents()]);
+      await Promise.all([loadCaptures(), loadAnalyses(), loadAlerts(), loadIncidents()]);
     } catch (error) {
       setAnalysisError(true);
       setAnalysisMessage(error.message || 'PCAP analysis failed.');
@@ -303,7 +305,7 @@ function App({ user, onSignOut }) {
     </aside>
 
     <main className="main">
-      <header className="topbar"><div className="crumb">Workspace <span>/</span> <b>{active}</b></div><div className="top-actions"><div className="env"><i/> DEVELOPMENT</div><button className="icon-button" aria-label="Notifications"><Bell size={18}/><em/></button><div className="top-avatar">{(user?.email || "A").slice(0,1).toUpperCase()}</div></div></header>
+      <header className="topbar"><div className="crumb">Workspace <span>/</span> <b>{active}</b></div><div className="top-actions"><div className="env"><i/> LIVE WORKSPACE</div><button className="icon-button" aria-label="Notifications"><Bell size={18}/><em/></button><div className="top-avatar">{(user?.email || "A").slice(0,1).toUpperCase()}</div></div></header>
       <section className="content">
         <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot"/> NETWORK DEFENSE CENTER</div><h1>{active === 'Overview' ? 'Security overview' : active}</h1><p>Monitor network evidence, investigate detections, and manage incidents.</p></div><button className="primary-button" onClick={()=>setShowUpload(true)}><FileUp size={17}/> Upload PCAP</button></div>
 
@@ -318,7 +320,7 @@ function App({ user, onSignOut }) {
 
         <div className="section-grid">
           <section className="panel upload-panel"><div className="panel-heading"><div><h2>Start an investigation</h2><p>Upload an authorized packet capture to begin analysis.</p></div><span className="panel-icon"><UploadCloud size={19}/></span></div><button className="dropzone" onClick={()=>setShowUpload(true)}><div className="upload-symbol"><UploadCloud size={23}/></div><b>Upload a PCAP / PCAPNG file</b><span>Upload authorized PCAP evidence for packet parsing and detection</span><small>PCAP · PCAPNG · Max 50 MB</small></button><div className="panel-foot"><ShieldCheck size={14}/> Evidence storage is private and access-controlled.</div></section>
-          <section className="panel activity-panel"><div className="panel-heading"><div><h2>Investigation workflow</h2><p>Core analysis pipeline</p></div><span className="live-pill"><i/> READY FOR BUILD</span></div><div className="workflow">{[['01','Capture upload','Store evidence securely'],['02','Packet parsing','Extract protocol and flow metadata'],['03','Detection engine','Evaluate evidence against rules'],['04','Analyst review','Triage alerts and create incidents']].map(([n,t,d],i)=><div className="workflow-step" key={n}><div className="step-num">{n}</div><div><b>{t}</b><span>{d}</span></div>{i<3 && <div className="step-line"/>}</div>)}</div></section>
+          <section className="panel activity-panel"><div className="panel-heading"><div><h2>Investigation workflow</h2><p>Core analysis pipeline</p></div><span className="live-pill"><i/> PIPELINE READY</span></div><div className="workflow">{[['01','Capture upload','Store evidence securely'],['02','Packet parsing','Extract protocol and flow metadata'],['03','Detection engine','Evaluate evidence against rules'],['04','Analyst review','Triage alerts and create incidents']].map(([n,t,d],i)=><div className="workflow-step" key={n}><div className="step-num">{n}</div><div><b>{t}</b><span>{d}</span></div>{i<3 && <div className="step-line"/>}</div>)}</div></section>
         </div>
 
         <section className="panel captures-panel"><div className="panel-heading"><div><h2>Recent PCAP evidence</h2><p>Files stored in your private account.</p></div><button className="outline-button" onClick={loadCaptures}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>FILE</th><th>FORMAT</th><th>SIZE</th><th>STATUS</th><th>UPLOADED</th><th>ACTION</th></tr></thead><tbody>{loadingCaptures ? <tr><td colSpan="6" className="empty">Loading captures…</td></tr> : captures.length ? captures.map(file=><tr key={file.id}><td><div className="alert-title">{file.original_filename}</div><div className="alert-detail">{file.id.slice(0,8)}</div></td><td className="mono">{file.capture_format.toUpperCase()}</td><td className="mono">{(file.file_size_bytes/1024/1024).toFixed(2)} MB</td><td><span className="severity low">{file.status}</span></td><td className="mono muted">{new Date(file.uploaded_at).toLocaleString()}</td><td><button className="outline-button" onClick={()=>analyzeCapture(file)} disabled={!!analyzingId}>{analyzingId===file.id ? "Analyzing…" : "Analyze"}</button></td></tr>) : <tr><td colSpan="6" className="empty">No PCAP evidence uploaded yet.</td></tr>}</tbody></table></div><div className="table-footer"><span>{captures.length} stored capture(s)</span><span>Private bucket · Owner-only access</span></div></section>
@@ -350,7 +352,7 @@ function App({ user, onSignOut }) {
             {loadingInvestigation && <p className="empty">Loading investigation notes…</p>}
           </div>}
         </section>
-        <footer>NETFORENSIX <span>•</span> Turning Network Traffic into Security Intelligence <span className="footer-right">Build v0.1.0 · Development</span></footer>
+        <footer>NETFORENSIX <span>•</span> Turning Network Traffic into Security Intelligence <span className="footer-right">Build v0.2.0 · Scapy analysis</span></footer>
       </section>
     </main>
     {showUpload && <div className="modal-backdrop" onClick={()=>setShowUpload(false)}><div className="modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><div><h2>Prepare PCAP upload</h2><p>Authorized network captures only.</p></div><button className="icon-button" onClick={()=>setShowUpload(false)}><X size={18}/></button></div><label className="file-picker"><UploadCloud size={23}/><b>{selectedFile ? selectedFile.name : 'Choose a PCAP / PCAPNG file'}</b><span>{selectedFile ? (selectedFile.size/1024/1024).toFixed(2)+' MB' : 'Maximum file size: 50 MB'}</span><input type="file" accept=".pcap,.pcapng,application/vnd.tcpdump.pcap,application/octet-stream" onChange={e=>setSelectedFile(e.target.files?.[0] || null)}/></label>{selectedFile && selectedFile.size > 50*1024*1024 && <p className="validation">File exceeds the 50 MB limit.</p>}<div className={uploadError ? "upload-feedback error" : "upload-feedback"}>{uploadMessage || "Only authorized PCAP evidence is accepted. Files are stored privately under your user ID."}</div><div className="modal-actions"><button className="outline-button" onClick={()=>setShowUpload(false)} disabled={uploading}>Close</button><button className="primary-button" onClick={uploadCapture} disabled={uploading || !selectedFile}>{uploading ? "Uploading…" : "Upload evidence"}</button></div></div></div>}
