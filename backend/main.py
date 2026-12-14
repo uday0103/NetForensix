@@ -2,6 +2,7 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any
+from urllib.parse import urlparse
 import os
 import time
 import threading
@@ -61,13 +62,22 @@ SUPABASE_URL = os.getenv('SUPABASE_URL') or os.getenv('VITE_SUPABASE_URL', '')
 SUPABASE_KEY = os.getenv('SUPABASE_PUBLISHABLE_KEY') or os.getenv('VITE_SUPABASE_PUBLISHABLE_KEY', '')
 
 
+def validate_supabase_configuration() -> None:
+    parsed = urlparse(SUPABASE_URL)
+    if parsed.scheme != 'https' or not parsed.netloc or parsed.username or parsed.password:
+        raise HTTPException(503, 'Authentication verification is not securely configured on the API.')
+    if not SUPABASE_KEY:
+        raise HTTPException(503, 'Authentication verification is not configured on the API.')
+
+
 def require_authenticated_user(request: Request) -> dict[str, Any]:
     authorization = request.headers.get('authorization', '')
     if not authorization.lower().startswith('bearer '):
         raise HTTPException(401, 'A valid Supabase access token is required.')
-    if not SUPABASE_URL or not SUPABASE_KEY:
-        raise HTTPException(503, 'Authentication verification is not configured on the API.')
+    validate_supabase_configuration()
     token = authorization.split(' ', 1)[1].strip()
+    if not token or len(token) > 8192:
+        raise HTTPException(401, 'Supabase session is invalid or expired.')
     auth_request = urllib.request.Request(
         SUPABASE_URL.rstrip('/') + '/auth/v1/user',
         headers={'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + token},
@@ -77,8 +87,14 @@ def require_authenticated_user(request: Request) -> dict[str, Any]:
         with urllib.request.urlopen(auth_request, timeout=8) as response:
             import json
             user = json.loads(response.read().decode('utf-8'))
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError):
-        raise HTTPException(401, 'Supabase session is invalid or expired.')
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise HTTPException(401, 'Supabase session is invalid or expired.')
+        raise HTTPException(503, 'Authentication provider is temporarily unavailable.')
+    except (urllib.error.URLError, TimeoutError):
+        raise HTTPException(503, 'Authentication provider is temporarily unavailable.')
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(503, 'Authentication provider returned an invalid response.')
     if not isinstance(user, dict) or not user.get('id'):
         raise HTTPException(401, 'Supabase session is invalid or expired.')
     return user
