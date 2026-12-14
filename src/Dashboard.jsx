@@ -417,7 +417,6 @@ function App({ user, onSignOut }) {
   }, {})).sort((a,b) => b[1]-a[1]).slice(0,4);
   const recentOverviewAlerts = alerts.slice(0,5);
   const unresolvedHigh = alerts.filter(alert => ['critical','high'].includes(String(alert.severity || '').toLowerCase()) && !['dismissed','resolved'].includes(alert.status)).length;
-  const latestEvidence = captures[0] || null;
   const latestAnalysis = analyses[0] || null;
 
 
@@ -465,7 +464,7 @@ function App({ user, onSignOut }) {
                 <p className="ops-hint">Counts reflect saved alerts in this workspace, not live network activity.</p>
               </section>
               <section className="panel ops-source"><div className="ops-panel-head"><div><span className="ops-overline">EVIDENCE STATUS</span><h2>Latest analysis</h2></div><Activity size={17}/></div>
-                {latestAnalysis ? <div className="ops-evidence-detail"><b>{latestEvidence?.original_filename || 'Latest capture'}</b><span>{Number(latestAnalysis.packet_count||0).toLocaleString()} packets processed</span><small>{latestAnalysis.created_at ? new Date(latestAnalysis.created_at).toLocaleString() : 'Analysis timestamp unavailable'}</small></div> : <div className="ops-no-evidence">No analysis runs yet. <button onClick={()=>setActive('PCAP Analysis')}>View PCAP evidence</button></div>}
+                {latestAnalysis ? <div className="ops-evidence-detail"><b>Latest completed run</b><span>{Number(latestAnalysis.packet_count||0).toLocaleString()} packets processed</span><small>{latestAnalysis.created_at ? new Date(latestAnalysis.created_at).toLocaleString() : 'Analysis timestamp unavailable'}</small></div> : <div className="ops-no-evidence">No analysis runs yet. <button onClick={()=>setActive('PCAP Analysis')}>View PCAP evidence</button></div>}
                 <div className="ops-source-footer"><span>Stored captures</span><b>{captures.length}</b><span>Analysis runs</span><b>{analyses.length}</b></div>
               </section>
             </div>
