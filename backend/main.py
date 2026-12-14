@@ -2,10 +2,11 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any
-import ipaddress
 import os
+import urllib.error
+import urllib.request
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from scapy.all import DNS, DNSQR, IP, IPv6, TCP, UDP, Raw, rdpcap
 
@@ -16,9 +17,34 @@ app.add_middleware(
     allow_origins=[origin.strip() for origin in allowed_origins if origin.strip()],
     allow_credentials=False,
     allow_methods=["GET", "POST"],
-    allow_headers=["Content-Type"],
+    allow_headers=["Authorization", "Content-Type"],
 )
-MAX_BYTES = 50 * 1024 * 1024
+MAX_BYTES = 4 * 1024 * 1024
+SUPABASE_URL = os.getenv('SUPABASE_URL') or os.getenv('VITE_SUPABASE_URL', '')
+SUPABASE_KEY = os.getenv('SUPABASE_PUBLISHABLE_KEY') or os.getenv('VITE_SUPABASE_PUBLISHABLE_KEY', '')
+
+
+def require_authenticated_user(request: Request) -> dict[str, Any]:
+    authorization = request.headers.get('authorization', '')
+    if not authorization.lower().startswith('bearer '):
+        raise HTTPException(401, 'A valid Supabase access token is required.')
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        raise HTTPException(503, 'Authentication verification is not configured on the API.')
+    token = authorization.split(' ', 1)[1].strip()
+    auth_request = urllib.request.Request(
+        SUPABASE_URL.rstrip('/') + '/auth/v1/user',
+        headers={'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + token},
+        method='GET'
+    )
+    try:
+        with urllib.request.urlopen(auth_request, timeout=8) as response:
+            import json
+            user = json.loads(response.read().decode('utf-8'))
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError):
+        raise HTTPException(401, 'Supabase session is invalid or expired.')
+    if not isinstance(user, dict) or not user.get('id'):
+        raise HTTPException(401, 'Supabase session is invalid or expired.')
+    return user
 
 @app.get("/api/health", include_in_schema=False)
 @app.get("/health")
@@ -27,7 +53,8 @@ def health():
 
 @app.post("/api/analyze", include_in_schema=False)
 @app.post("/analyze")
-async def analyze_pcap(file: UploadFile = File(...)) -> dict[str, Any]:
+async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
+    require_authenticated_user(request)
     name = (file.filename or "").lower()
     if not name.endswith((".pcap", ".pcapng")):
         raise HTTPException(400, "Only .pcap and .pcapng files are supported.")
@@ -35,7 +62,7 @@ async def analyze_pcap(file: UploadFile = File(...)) -> dict[str, Any]:
     if not content:
         raise HTTPException(400, "The uploaded capture is empty.")
     if len(content) > MAX_BYTES:
-        raise HTTPException(413, "Capture exceeds the 50 MB limit.")
+        raise HTTPException(413, "Capture exceeds the 4 MB serverless analysis limit.")
     try:
         packets = rdpcap(BytesIO(content))
     except Exception:
