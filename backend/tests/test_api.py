@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from fastapi import HTTPException
 
-from backend.main import app, health, require_authenticated_user, enforce_analysis_rate_limit
+from backend.main import app, health, require_authenticated_user, require_role, enforce_analysis_rate_limit
 from backend.detection_rules import detect_dns_tunneling, detect_horizontal_sweeps, shannon_entropy
 
 
@@ -83,6 +83,19 @@ class AuthenticationTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as raised:
             require_authenticated_user(request)
         self.assertEqual(raised.exception.status_code, 401)
+
+    def test_user_editable_metadata_cannot_grant_admin_role(self):
+        user = {"user_metadata": {"role": "admin"}, "app_metadata": {"role": "analyst"}}
+        with self.assertRaises(HTTPException) as raised:
+            require_role(user, {"admin"})
+        self.assertEqual(raised.exception.status_code, 403)
+
+    def test_admin_role_must_come_from_app_metadata(self):
+        user = {"app_metadata": {"role": "admin"}}
+        self.assertEqual(require_role(user, {"admin"}), "admin")
+
+    def test_missing_role_defaults_to_analyst(self):
+        self.assertEqual(require_role({}, {"analyst"}), "analyst")
 
 
 if __name__ == "__main__":
