@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 
 from backend.main import app, health, require_authenticated_user
-from backend.detection_rules import detect_horizontal_sweeps
+from backend.detection_rules import detect_dns_tunneling, detect_horizontal_sweeps, shannon_entropy
 
 
 class HorizontalSweepDetectionTests(unittest.TestCase):
@@ -23,6 +23,21 @@ class HorizontalSweepDetectionTests(unittest.TestCase):
     def test_deduplicates_repeated_syn_targets(self):
         targets = {("192.0.2.10", 443): ["198.51.100.1"] * 20}
         self.assertEqual(detect_horizontal_sweeps(targets), [])
+
+
+class DnsTunnelingDetectionTests(unittest.TestCase):
+    def test_detects_cluster_of_high_entropy_labels(self):
+        labels = ["a8f3k9m2q7x4v6b1n5p0", "b7d2m8q4x9k1v5c3n6p0", "c9x4m1q7v2k8b5n3p6d0", "d3k8v1m6q9x2b5n7p4c0", "e6q2x9m4k7v1b8n5p3d0"]
+        findings = detect_dns_tunneling([f"{label}.example.net" for label in labels])
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["rule_id"], "NET-DNS-TUNNEL-001")
+        self.assertEqual(findings[0]["evidence"]["matching_name_count"], 5)
+
+    def test_ignores_low_entropy_labels(self):
+        self.assertEqual(detect_dns_tunneling([f"{'a'*20}{i}.example.net" for i in range(5)]), [])
+
+    def test_repeated_character_entropy_is_zero(self):
+        self.assertEqual(shannon_entropy("aaaaaaaa"), 0.0)
 
 
 class HealthTests(unittest.TestCase):
