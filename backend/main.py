@@ -20,10 +20,12 @@ app.add_middleware(
 )
 MAX_BYTES = 50 * 1024 * 1024
 
+@app.get("/api/health", include_in_schema=False)
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "netforensix-analysis", "version": app.version}
 
+@app.post("/api/analyze", include_in_schema=False)
 @app.post("/analyze")
 async def analyze_pcap(file: UploadFile = File(...)) -> dict[str, Any]:
     name = (file.filename or "").lower()
