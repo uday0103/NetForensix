@@ -12,3 +12,5 @@
 @media(max-width:520px){.auth-card{padding:23px 19px}.auth-brand{margin-bottom:28px}.auth-intro h1{font-size:24px}.auth-footer{position:static;margin-top:20px}}
 
 .signout-button{margin-left:auto;border:1px solid #2a3b52;background:#111e30;color:#9aabc2;border-radius:6px;padding:6px 8px;font:10px 'DM Sans';cursor:pointer}.signout-button:hover{color:#fff;border-color:#4b7298}
+
+.captures-panel{margin-bottom:18px;padding:18px 0 0}.captures-panel>.panel-heading{padding:0 18px;align-items:center}.upload-feedback{margin:14px 0;padding:10px 11px;border:1px solid #285c4b;background:#17362e;color:#8de0bb;border-radius:7px;font-size:10px;line-height:1.5}.upload-feedback.error{border-color:#62323b;background:#3b2028;color:#ffaaaa}.modal-actions{display:flex;justify-content:flex-end;gap:9px}.modal-actions button:disabled{opacity:.55;cursor:not-allowed}.modal-actions .primary-button{min-width:145px}
