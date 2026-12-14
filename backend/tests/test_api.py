@@ -42,6 +42,14 @@ class DnsTunnelingDetectionTests(unittest.TestCase):
 
 
 class RateLimitTests(unittest.TestCase):
+    def setUp(self):
+        self.url_patch = patch('backend.main.SUPABASE_URL', 'https://test-project.supabase.co')
+        self.key_patch = patch('backend.main.SUPABASE_KEY', 'test-publishable-key')
+        self.url_patch.start()
+        self.key_patch.start()
+        self.addCleanup(self.url_patch.stop)
+        self.addCleanup(self.key_patch.stop)
+
     @patch("backend.main.urllib.request.urlopen")
     def test_allows_when_shared_limit_rpc_returns_true(self, mocked_urlopen):
         mocked_urlopen.return_value.__enter__.return_value.read.return_value = b"true"
