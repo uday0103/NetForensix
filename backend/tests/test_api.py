@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
-from backend.main import app, health, require_authenticated_user
+from backend.main import app, health, require_authenticated_user, enforce_analysis_rate_limit, _rate_events, _rate_lock
 from backend.detection_rules import detect_dns_tunneling, detect_horizontal_sweeps, shannon_entropy
 
 
@@ -38,6 +38,27 @@ class DnsTunnelingDetectionTests(unittest.TestCase):
 
     def test_repeated_character_entropy_is_zero(self):
         self.assertEqual(shannon_entropy("aaaaaaaa"), 0.0)
+
+
+class RateLimitTests(unittest.TestCase):
+    def setUp(self):
+        with _rate_lock:
+            _rate_events.clear()
+
+    def test_allows_requests_under_limit(self):
+        enforce_analysis_rate_limit('user-a:127.0.0.1', now=100)
+        enforce_analysis_rate_limit('user-a:127.0.0.1', now=101)
+
+    def test_rejects_request_over_limit(self):
+        with self.assertRaises(HTTPException) as raised:
+            for tick in range(13):
+                enforce_analysis_rate_limit('user-b:127.0.0.1', now=100 + tick)
+        self.assertEqual(raised.exception.status_code, 429)
+
+    def test_window_expires_old_events(self):
+        for tick in range(12):
+            enforce_analysis_rate_limit('user-c:127.0.0.1', now=100 + tick)
+        enforce_analysis_rate_limit('user-c:127.0.0.1', now=161)
 
 
 class HealthTests(unittest.TestCase):
