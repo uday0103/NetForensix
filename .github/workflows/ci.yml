@@ -1,5 +1,8 @@
 name: NetForensix CI
 
+permissions:
+  contents: read
+
 on:
   push:
     branches: [main]
@@ -15,6 +18,7 @@ jobs:
         with:
           node-version: 22
       - run: npm install
+      - run: npm audit --audit-level=high
       - run: npm run build
 
   backend-checks:
@@ -25,5 +29,22 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -r requirements.txt
+      - run: python -m pip install pip-audit
+      - name: Audit Python dependencies
+        run: |
+          pip-audit -r requirements.txt --format=columns > pip-audit.txt || AUDIT_STATUS=$?
+          sed -n '1,40p' pip-audit.txt
+          exit ${AUDIT_STATUS:-0}
       - run: python -m compileall -q backend api
       - run: python -m unittest discover -s backend/tests
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Scan complete Git history for exposed secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -2,9 +2,10 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any
+from urllib.parse import urlparse
 import os
-import time
-import threading
+import hashlib
+import json
 import urllib.error
 import urllib.request
 
@@ -13,11 +14,28 @@ from fastapi.middleware.cors import CORSMiddleware
 from scapy.all import DNS, DNSQR, IP, IPv6, TCP, UDP, Raw, rdpcap
 from backend.detection_rules import detect_dns_tunneling, detect_horizontal_sweeps
 
-app = FastAPI(title="NetForensix Analysis API", version="0.4.0")
-allowed_origins = os.getenv("ALLOWED_ORIGINS", "https://net-forensix.vercel.app").split(",")
+app = FastAPI(title="NetForensix Analysis API", version="0.6.0", docs_url=None, redoc_url=None, openapi_url=None)
+allowed_origins = [origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "https://net-forensix.vercel.app").split(",") if origin.strip()]
+for origin in allowed_origins:
+    parsed_origin = urlparse(origin)
+    if parsed_origin.scheme != "https" or not parsed_origin.netloc or parsed_origin.path not in ("", "/") or parsed_origin.query or parsed_origin.fragment or parsed_origin.username or parsed_origin.password or parsed_origin.netloc == "*":
+        raise RuntimeError("ALLOWED_ORIGINS must contain exact HTTPS origins only; wildcard and path entries are not permitted.")
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in allowed_origins if origin.strip()],
+    allow_origins=allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type"],
@@ -25,36 +43,73 @@ app.add_middleware(
 MAX_BYTES = 50 * 1024 * 1024
 ANALYZE_RATE_LIMIT = int(os.getenv('ANALYZE_RATE_LIMIT', '12'))
 ANALYZE_RATE_WINDOW = int(os.getenv('ANALYZE_RATE_WINDOW', '60'))
-_rate_lock = threading.Lock()
-_rate_events: dict[str, list[float]] = {}
+if not 1 <= ANALYZE_RATE_LIMIT <= 100 or not 1 <= ANALYZE_RATE_WINDOW <= 3600:
+    raise RuntimeError("Invalid analysis rate limit configuration")
 
 
-def enforce_analysis_rate_limit(client_key: str, now: float | None = None) -> None:
-    """Best-effort per-process throttle; use shared edge limiting for multi-instance production."""
-    current = time.monotonic() if now is None else now
-    cutoff = current - ANALYZE_RATE_WINDOW
-    with _rate_lock:
-        events = [stamp for stamp in _rate_events.get(client_key, []) if stamp > cutoff]
-        if len(events) >= ANALYZE_RATE_LIMIT:
-            _rate_events[client_key] = events
-            raise HTTPException(429, 'Analysis rate limit reached. Wait before retrying.')
-        events.append(current)
-        _rate_events[client_key] = events
-        if len(_rate_events) > 5000:
-            for key in list(_rate_events)[:1000]:
-                if key != client_key:
-                    _rate_events.pop(key, None)
 SUPABASE_URL = os.getenv('SUPABASE_URL') or os.getenv('VITE_SUPABASE_URL', '')
 SUPABASE_KEY = os.getenv('SUPABASE_PUBLISHABLE_KEY') or os.getenv('VITE_SUPABASE_PUBLISHABLE_KEY', '')
+
+
+def validate_supabase_configuration() -> None:
+    parsed = urlparse(SUPABASE_URL)
+    if parsed.scheme != 'https' or not parsed.netloc or parsed.username or parsed.password:
+        raise HTTPException(503, 'Authentication verification is not securely configured on the API.')
+    if not SUPABASE_KEY:
+        raise HTTPException(503, 'Authentication verification is not configured on the API.')
+
+
+def enforce_analysis_rate_limit(client_ip: str, access_token: str) -> None:
+    """Atomic, shared per-user/IP rate limit stored in Supabase."""
+    client_key = hashlib.sha256((client_ip or "unknown").encode("utf-8")).hexdigest()
+    payload = json.dumps({
+        "p_client_key": client_key,
+        "p_limit": ANALYZE_RATE_LIMIT,
+        "p_window_seconds": ANALYZE_RATE_WINDOW,
+    }).encode("utf-8")
+    rpc_request = urllib.request.Request(
+        SUPABASE_URL.rstrip("/") + "/rest/v1/rpc/consume_analysis_rate_limit",
+        data=payload,
+        headers={
+            "apikey": SUPABASE_KEY,
+            "Authorization": "Bearer " + access_token,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(rpc_request, timeout=8) as response:
+            allowed = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise HTTPException(401, "Supabase session is invalid or expired.")
+        raise HTTPException(503, "Rate-limit service is temporarily unavailable.")
+    except (urllib.error.URLError, TimeoutError, ValueError, UnicodeDecodeError):
+        raise HTTPException(503, "Rate-limit service is temporarily unavailable.")
+    if allowed is not True:
+        if allowed is False:
+            raise HTTPException(429, "Analysis rate limit reached. Wait before retrying.")
+        raise HTTPException(503, "Rate-limit service returned an invalid response.")
+
+
+def require_role(user: dict[str, Any], allowed_roles: set[str]) -> str:
+    """Read roles only from Supabase app_metadata, which users cannot edit themselves."""
+    app_metadata = user.get("app_metadata") or {}
+    role = app_metadata.get("role", "analyst") if isinstance(app_metadata, dict) else "analyst"
+    if not isinstance(role, str) or role not in allowed_roles:
+        raise HTTPException(403, "Your account does not have permission to perform this action.")
+    return role
 
 
 def require_authenticated_user(request: Request) -> dict[str, Any]:
     authorization = request.headers.get('authorization', '')
     if not authorization.lower().startswith('bearer '):
         raise HTTPException(401, 'A valid Supabase access token is required.')
-    if not SUPABASE_URL or not SUPABASE_KEY:
-        raise HTTPException(503, 'Authentication verification is not configured on the API.')
+    validate_supabase_configuration()
     token = authorization.split(' ', 1)[1].strip()
+    if not token or len(token) > 8192:
+        raise HTTPException(401, 'Supabase session is invalid or expired.')
     auth_request = urllib.request.Request(
         SUPABASE_URL.rstrip('/') + '/auth/v1/user',
         headers={'apikey': SUPABASE_KEY, 'Authorization': 'Bearer ' + token},
@@ -64,8 +119,14 @@ def require_authenticated_user(request: Request) -> dict[str, Any]:
         with urllib.request.urlopen(auth_request, timeout=8) as response:
             import json
             user = json.loads(response.read().decode('utf-8'))
-    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError):
-        raise HTTPException(401, 'Supabase session is invalid or expired.')
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise HTTPException(401, 'Supabase session is invalid or expired.')
+        raise HTTPException(503, 'Authentication provider is temporarily unavailable.')
+    except (urllib.error.URLError, TimeoutError):
+        raise HTTPException(503, 'Authentication provider is temporarily unavailable.')
+    except (ValueError, UnicodeDecodeError):
+        raise HTTPException(503, 'Authentication provider returned an invalid response.')
     if not isinstance(user, dict) or not user.get('id'):
         raise HTTPException(401, 'Supabase session is invalid or expired.')
     return user
@@ -79,8 +140,10 @@ def health():
 @app.post("/analyze")
 async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
     user = require_authenticated_user(request)
+    require_role(user, {"analyst", "admin"})
     client_host = request.client.host if request.client else 'unknown'
-    enforce_analysis_rate_limit(str(user.get('id')) + ':' + client_host)
+    access_token = request.headers.get('authorization', '').split(' ', 1)[1].strip()
+    enforce_analysis_rate_limit(client_host, access_token)
     name = (file.filename or "").lower()
     if not name.endswith((".pcap", ".pcapng")):
         raise HTTPException(400, "Only .pcap and .pcapng files are supported.")
