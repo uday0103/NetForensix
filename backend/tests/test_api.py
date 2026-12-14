@@ -4,6 +4,25 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 
 from backend.main import app, health, require_authenticated_user
+from backend.detection_rules import detect_horizontal_sweeps
+
+
+class HorizontalSweepDetectionTests(unittest.TestCase):
+    def test_detects_same_port_probe_across_ten_hosts(self):
+        targets = {("192.0.2.10", 443): {f"198.51.100.{n}" for n in range(1, 11)}}
+        findings = detect_horizontal_sweeps(targets)
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["rule_id"], "NET-HOST-SWEEP-001")
+        self.assertEqual(findings[0]["evidence"]["destination_host_count"], 10)
+        self.assertEqual(findings[0]["mitre_technique"], "T1046")
+
+    def test_does_not_alert_below_threshold(self):
+        targets = {("192.0.2.10", 443): {f"198.51.100.{n}" for n in range(1, 10)}}
+        self.assertEqual(detect_horizontal_sweeps(targets), [])
+
+    def test_deduplicates_repeated_syn_targets(self):
+        targets = {("192.0.2.10", 443): ["198.51.100.1"] * 20}
+        self.assertEqual(detect_horizontal_sweeps(targets), [])
 
 
 class HealthTests(unittest.TestCase):
