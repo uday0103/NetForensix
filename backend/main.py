@@ -89,6 +89,15 @@ def enforce_analysis_rate_limit(client_ip: str, access_token: str) -> None:
         raise HTTPException(503, "Rate-limit service returned an invalid response.")
 
 
+def require_role(user: dict[str, Any], allowed_roles: set[str]) -> str:
+    """Read roles only from Supabase app_metadata, which users cannot edit themselves."""
+    app_metadata = user.get("app_metadata") or {}
+    role = app_metadata.get("role", "analyst") if isinstance(app_metadata, dict) else "analyst"
+    if not isinstance(role, str) or role not in allowed_roles:
+        raise HTTPException(403, "Your account does not have permission to perform this action.")
+    return role
+
+
 def require_authenticated_user(request: Request) -> dict[str, Any]:
     authorization = request.headers.get('authorization', '')
     if not authorization.lower().startswith('bearer '):
@@ -127,6 +136,7 @@ def health():
 @app.post("/analyze")
 async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
     user = require_authenticated_user(request)
+    require_role(user, {"analyst", "admin"})
     client_host = request.client.host if request.client else 'unknown'
     access_token = request.headers.get('authorization', '').split(' ', 1)[1].strip()
     enforce_analysis_rate_limit(client_host, access_token)
