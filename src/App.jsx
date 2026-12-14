@@ -33,6 +33,14 @@ export default function App() {
       setMessage({ type: 'error', text: 'Enter your email and password.' });
       return;
     }
+    if (mode === 'signup' && password.length < 12) {
+      setMessage({ type: 'error', text: 'Use a password with at least 12 characters.' });
+      return;
+    }
+    if (email.trim().length > 254 || password.length > 128) {
+      setMessage({ type: 'error', text: 'Email or password exceeds the allowed length.' });
+      return;
+    }
     setBusy(true);
     try {
       if (mode === 'signup') {
@@ -65,8 +73,8 @@ export default function App() {
       <div className="auth-intro"><div className="auth-eyebrow"><Activity size={13}/> SECURITY OPERATIONS PLATFORM</div><h1>{mode === 'login' ? 'Welcome back' : 'Create your analyst account'}</h1><p>{mode === 'login' ? 'Sign in to access your secure investigation workspace.' : 'Register to start managing network evidence and investigations.'}</p></div>
       {message && <div className={'auth-message '+message.type}>{message.type === 'error' ? <AlertCircle size={17}/> : <CheckCircle2 size={17}/>}<span>{message.text}</span></div>}
       <form onSubmit={submitAuth} className="auth-form">
-        <label>Email address</label><div className="auth-input"><Mail size={17}/><input type="email" autoComplete="email" placeholder="analyst@example.com" value={email} onChange={e=>setEmail(e.target.value)} required/></div>
-        <label>Password</label><div className="auth-input"><LockKeyhole size={17}/><input type={showPassword?'text':'password'} autoComplete={mode==='login'?'current-password':'new-password'} placeholder="At least 6 characters" value={password} onChange={e=>setPassword(e.target.value)} minLength={6} required/><button type="button" onClick={()=>setShowPassword(v=>!v)} aria-label={showPassword?'Hide password':'Show password'}>{showPassword?<EyeOff size={16}/>:<Eye size={16}/>}</button></div>
+        <label>Email address</label><div className="auth-input"><Mail size={17}/><input type="email" autoComplete="email" placeholder="analyst@example.com" maxLength={254} value={email} onChange={e=>setEmail(e.target.value)} required/></div>
+        <label>Password</label><div className="auth-input"><LockKeyhole size={17}/><input type={showPassword?'text':'password'} autoComplete={mode==='login'?'current-password':'new-password'} placeholder={mode === 'signup' ? "At least 12 characters" : "Your password"} maxLength={128} value={password} onChange={e=>setPassword(e.target.value)} minLength={mode === 'signup' ? 12 : 1} required/><button type="button" onClick={()=>setShowPassword(v=>!v)} aria-label={showPassword?'Hide password':'Show password'}>{showPassword?<EyeOff size={16}/>:<Eye size={16}/>}</button></div>
         <button className="auth-submit" type="submit" disabled={busy}>{busy?<LoaderCircle className="spin" size={17}/>:null}{busy?'Please wait…':mode==='login'?'Sign in securely':'Create account'}</button>
       </form>
       <div className="auth-switch">{mode==='login'?'New to NetForensix?':'Already have an account?'} <button onClick={()=>{setMode(mode==='login'?'signup':'login');setMessage(null);}}> {mode==='login'?'Create account':'Sign in'}</button></div>
