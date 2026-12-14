@@ -3,6 +3,8 @@ from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any
 import os
+import time
+import threading
 import urllib.error
 import urllib.request
 
@@ -11,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from scapy.all import DNS, DNSQR, IP, IPv6, TCP, UDP, Raw, rdpcap
 from backend.detection_rules import detect_dns_tunneling, detect_horizontal_sweeps
 
-app = FastAPI(title="NetForensix Analysis API", version="0.3.0")
+app = FastAPI(title="NetForensix Analysis API", version="0.4.0")
 allowed_origins = os.getenv("ALLOWED_ORIGINS", "https://net-forensix.vercel.app").split(",")
 app.add_middleware(
     CORSMiddleware,
@@ -21,6 +23,27 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 MAX_BYTES = 50 * 1024 * 1024
+ANALYZE_RATE_LIMIT = int(os.getenv('ANALYZE_RATE_LIMIT', '12'))
+ANALYZE_RATE_WINDOW = int(os.getenv('ANALYZE_RATE_WINDOW', '60'))
+_rate_lock = threading.Lock()
+_rate_events: dict[str, list[float]] = {}
+
+
+def enforce_analysis_rate_limit(client_key: str, now: float | None = None) -> None:
+    """Best-effort per-process throttle; use shared edge limiting for multi-instance production."""
+    current = time.monotonic() if now is None else now
+    cutoff = current - ANALYZE_RATE_WINDOW
+    with _rate_lock:
+        events = [stamp for stamp in _rate_events.get(client_key, []) if stamp > cutoff]
+        if len(events) >= ANALYZE_RATE_LIMIT:
+            _rate_events[client_key] = events
+            raise HTTPException(429, 'Analysis rate limit reached. Wait before retrying.')
+        events.append(current)
+        _rate_events[client_key] = events
+        if len(_rate_events) > 5000:
+            for key in list(_rate_events)[:1000]:
+                if key != client_key:
+                    _rate_events.pop(key, None)
 SUPABASE_URL = os.getenv('SUPABASE_URL') or os.getenv('VITE_SUPABASE_URL', '')
 SUPABASE_KEY = os.getenv('SUPABASE_PUBLISHABLE_KEY') or os.getenv('VITE_SUPABASE_PUBLISHABLE_KEY', '')
 
@@ -55,7 +78,9 @@ def health():
 @app.post("/api/analyze", include_in_schema=False)
 @app.post("/analyze")
 async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
-    require_authenticated_user(request)
+    user = require_authenticated_user(request)
+    client_host = request.client.host if request.client else 'unknown'
+    enforce_analysis_rate_limit(str(user.get('id')) + ':' + client_host)
     name = (file.filename or "").lower()
     if not name.endswith((".pcap", ".pcapng")):
         raise HTTPException(400, "Only .pcap and .pcapng files are supported.")
