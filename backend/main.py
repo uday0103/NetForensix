@@ -55,7 +55,7 @@ def validate_supabase_configuration() -> None:
         raise HTTPException(503, 'Authentication verification is not configured on the API.')
 
 
-def enforce_analysis_rate_limit(user_id: str, client_ip: str, access_token: str) -> None:
+def enforce_analysis_rate_limit(client_ip: str, access_token: str) -> None:
     """Atomic, shared per-user/IP rate limit stored in Supabase."""
     client_key = hashlib.sha256((client_ip or "unknown").encode("utf-8")).hexdigest()
     payload = json.dumps({
@@ -129,7 +129,7 @@ async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[s
     user = require_authenticated_user(request)
     client_host = request.client.host if request.client else 'unknown'
     access_token = request.headers.get('authorization', '').split(' ', 1)[1].strip()
-    enforce_analysis_rate_limit(str(user.get('id')), client_host, access_token)
+    enforce_analysis_rate_limit(client_host, access_token)
     name = (file.filename or "").lower()
     if not name.endswith((".pcap", ".pcapng")):
         raise HTTPException(400, "Only .pcap and .pcapng files are supported.")
