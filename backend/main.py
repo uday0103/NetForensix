@@ -15,7 +15,11 @@ from scapy.all import DNS, DNSQR, IP, IPv6, TCP, UDP, Raw, rdpcap
 from backend.detection_rules import detect_dns_tunneling, detect_horizontal_sweeps
 
 app = FastAPI(title="NetForensix Analysis API", version="0.6.0", docs_url=None, redoc_url=None, openapi_url=None)
-allowed_origins = os.getenv("ALLOWED_ORIGINS", "https://net-forensix.vercel.app").split(",")
+allowed_origins = [origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", "https://net-forensix.vercel.app").split(",") if origin.strip()]
+for origin in allowed_origins:
+    parsed_origin = urlparse(origin)
+    if parsed_origin.scheme != "https" or not parsed_origin.netloc or parsed_origin.path not in ("", "/") or parsed_origin.query or parsed_origin.fragment or parsed_origin.username or parsed_origin.password or parsed_origin.netloc == "*":
+        raise RuntimeError("ALLOWED_ORIGINS must contain exact HTTPS origins only; wildcard and path entries are not permitted.")
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
@@ -31,7 +35,7 @@ async def add_security_headers(request: Request, call_next):
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in allowed_origins if origin.strip()],
+    allow_origins=allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type"],
