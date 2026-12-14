@@ -3,7 +3,7 @@ import { supabase } from './lib/supabase.js';
 import {
   Activity, AlertTriangle, ArrowDownToLine, ArrowUpRight, Bell, ChevronDown,
   CircleHelp, Clock3, FileSearch, FileUp, Fingerprint, Gauge, LayoutDashboard,
-  Network, Search, Shield, ShieldAlert, ShieldCheck, SlidersHorizontal,
+  Network, Search, Shield, ShieldAlert, ShieldCheck, SlidersHorizontal, BarChart3, Download,
   UploadCloud, Wifi, X, Trash2
 } from 'lucide-react';
 
@@ -13,6 +13,7 @@ const nav = [
   { label:'Alerts', icon:ShieldAlert },
   { label:'Incidents', icon:Fingerprint },
   { label:'Network Map', icon:Network },
+  { label:'Reports', icon:BarChart3 },
 ];
 
 function App({ user, onSignOut }) {
@@ -416,7 +417,7 @@ function App({ user, onSignOut }) {
     <main className="main">
       <header className="topbar"><div className="crumb">Workspace <span>/</span> <b>{active}</b></div><div className="top-actions"><div className="env"><i/> AUTHENTICATED</div><button className="icon-button" aria-label="View detection queue" onClick={()=>setActive('Alerts')}><Bell size={18}/></button><div className="top-avatar">{(user?.email || "A").slice(0,1).toUpperCase()}</div></div></header>
       <section className="content" id="overview">
-        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot"/> NETWORK DEFENSE CENTER</div><h1>{active === 'Overview' ? 'Security overview' : active}</h1><p>{({ 'Overview':'Monitor your network evidence and security operations at a glance.','PCAP Analysis':'Upload, inspect, and analyze packet-capture evidence.','Alerts':'Review and triage detections generated from your PCAP analyses.','Incidents':'Manage investigations, analyst notes, and evidence reports.','Network Map':'Explore endpoints, DNS observations, and conversations from analyzed traffic.'})[active]}</p></div>{['Overview','PCAP Analysis'].includes(active) && <button className="primary-button" onClick={()=>setShowUpload(true)}><FileUp size={17}/> Upload PCAP</button>}</div>
+        <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot"/> NETWORK DEFENSE CENTER</div><h1>{active === 'Overview' ? 'Security overview' : active}</h1><p>{({ 'Overview':'Monitor your network evidence and security operations at a glance.','PCAP Analysis':'Upload, inspect, and analyze packet-capture evidence.','Alerts':'Review and triage detections generated from your PCAP analyses.','Incidents':'Manage investigations, analyst notes, and evidence reports.','Network Map':'Explore endpoints, DNS observations, and conversations from analyzed traffic.','Reports':'Review detection trends and export workspace summaries.'})[active]}</p></div>{['Overview','PCAP Analysis'].includes(active) && <button className="primary-button" onClick={()=>setShowUpload(true)}><FileUp size={17}/> Upload PCAP</button>}</div>
 
         {active === 'Overview' && <>
         <div className="notice"><div className="notice-icon"><Activity size={18}/></div><div><b>Evidence workspace</b><span>Private PCAP storage, Scapy analysis, evidence-based alerts, and incident workflows are connected.</span></div><span className="notice-tag">CONNECTED</span></div>
@@ -487,6 +488,16 @@ function App({ user, onSignOut }) {
             <div className="notes-composer"><textarea value={noteDraft} onChange={e=>setNoteDraft(e.target.value)} placeholder="Add an evidence-based analyst note…" rows="3"/><button className="primary-button" disabled={!noteDraft.trim() || !!incidentBusy} onClick={saveAnalystNote}>{incidentBusy===selectedIncident.id ? 'Saving…' : 'Save note'}</button></div>
             {loadingInvestigation && <p className="empty">Loading investigation notes…</p>}{!loadingInvestigation && incidentNotes.length===0 && <p className="empty">No analyst notes yet. Add the first evidence-based note above.</p>}
           </div>}
+        </section>
+        </>}
+        {active === 'Reports' && <>
+        <section className="panel reports-panel">
+          <div className="panel-heading"><div><h2>SOC operations report</h2><p>Live aggregates from saved workspace records.</p></div><button className="outline-button" onClick={()=>{const rows=[['ID','Title','Rule','Severity','Status','Source IP','Destination IP','MITRE tactic','MITRE technique','Created'],...alerts.map(a=>[a.id,a.title,a.rule_id,a.severity,a.status,a.source_ip,a.destination_ip,a.mitre_tactic,a.mitre_technique,a.created_at])];const csv=rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\r\n');const url=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));const link=document.createElement('a');link.href=url;link.download='netforensix-alerts.csv';link.click();URL.revokeObjectURL(url);}}><Download size={14}/> Export alerts CSV</button></div>
+          <div className="network-summary"><div><b>{captures.length}</b><span>Evidence captures</span></div><div><b>{analyses.length}</b><span>Analyses</span></div><div><b>{alerts.length}</b><span>Detections</span></div><div><b>{incidents.length}</b><span>Incidents</span></div></div>
+          <h3>Detection severity distribution</h3>
+          <div className="report-bars">{['critical','high','medium','low'].map(level=>{const count=alerts.filter(a=>String(a.severity).toLowerCase()===level).length;return <div className="report-bar-row" key={level}><span>{level}</span><div className="report-bar-track"><i style={{width:(alerts.length?count/alerts.length*100:0)+'%'}}/></div><b>{count}</b></div>})}</div>
+          <h3>Incident lifecycle</h3><div className="report-counts">{['open','investigating','contained','resolved','closed'].map(status=><div key={status}><b>{incidents.filter(i=>i.status===status).length}</b><span>{status}</span></div>)}</div>
+          <div className="table-footer"><span>{totalPackets.toLocaleString()} packets across saved analyses</span><span>Authenticated account data only</span></div>
         </section>
         </>}
         <footer>NETFORENSIX <span>•</span> Turning Network Traffic into Security Intelligence <span className="footer-right">Build v0.3.0 · Scapy analysis</span></footer>
