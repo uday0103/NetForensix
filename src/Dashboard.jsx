@@ -336,7 +336,7 @@ function App({ user, onSignOut }) {
         user_id: user.id,
         capture_id: capture.id,
         status: 'completed',
-        engine_version: '0.1.0',
+        engine_version: '0.2.0',
         started_at: now,
         completed_at: now,
         packet_count: result.packet_count,
