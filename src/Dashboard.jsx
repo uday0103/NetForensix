@@ -31,6 +31,7 @@ function App({ user, onSignOut }) {
   const [noteDraft, setNoteDraft] = useState('');
   const [loadingInvestigation, setLoadingInvestigation] = useState(false);
   const [captures, setCaptures] = useState([]);
+  const [analyses, setAnalyses] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState('');
   const [uploadError, setUploadError] = useState(false);
@@ -39,6 +40,12 @@ function App({ user, onSignOut }) {
   const [analysisResult, setAnalysisResult] = useState(null);
   const [analysisMessage, setAnalysisMessage] = useState('');
   const [analysisError, setAnalysisError] = useState(false);
+
+  async function loadAnalyses() {
+    if (!user?.id) return;
+    const { data, error } = await supabase.from('analyses').select('id,packet_count,status,created_at').eq('user_id', user.id).order('created_at', { ascending: false }).limit(500);
+    if (!error) setAnalyses(data || []);
+  }
 
   async function loadCaptures() {
     if (!user?.id) return;
@@ -71,7 +78,7 @@ function App({ user, onSignOut }) {
     setLoadingAlerts(false);
   }
 
-  useEffect(() => { loadCaptures(); }, [user?.id]);
+  useEffect(() => { loadCaptures(); loadAnalyses(); }, [user?.id]);
   useEffect(() => { loadAlerts(); }, [user?.id]);
   useEffect(() => { loadIncidents(); }, [user?.id]);
 
@@ -98,7 +105,7 @@ function App({ user, onSignOut }) {
         status: 'open'
       }).select('id').single();
       if (error) throw error;
-      const { error: linkError } = await supabase.from('alerts').update({ incident_id: incident.id, status: 'in_progress', triaged_at: new Date().toISOString() }).eq('id', alert.id).eq('user_id', user.id);
+      const { error: linkError } = await supabase.from('alerts').update({ incident_id: incident.id, status: 'triaged', triaged_at: new Date().toISOString() }).eq('id', alert.id).eq('user_id', user.id);
       if (linkError) throw linkError;
       setIncidentMessage('Incident created and linked to detection.');
       await Promise.all([loadAlerts(), loadIncidents()]);
@@ -181,7 +188,7 @@ function App({ user, onSignOut }) {
   async function updateIncidentStatus(incidentId, status) {
     setIncidentBusy(incidentId);
     try {
-      const updates = { status, updated_at: new Date().toISOString(), resolved_at: status === 'resolved' ? new Date().toISOString() : null };
+      const updates = { status: status === 'in_progress' ? 'investigating' : status, updated_at: new Date().toISOString(), resolved_at: status === 'resolved' ? new Date().toISOString() : null };
       const { error } = await supabase.from('incidents').update(updates).eq('id', incidentId).eq('user_id', user.id);
       if (error) throw error;
       await loadIncidents();
@@ -203,7 +210,7 @@ function App({ user, onSignOut }) {
     try {
       const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_').slice(-120);
       const path = user.id + '/' + crypto.randomUUID() + '-' + safeName;
-      const contentType = selectedFile.type || 'application/octet-stream';
+      const contentType = selectedFile.type || (ext === 'pcapng' ? 'application/x-pcapng' : 'application/vnd.tcpdump.pcap');
       const { data: stored, error: storageError } = await supabase.storage.from('pcap-evidence').upload(path, selectedFile, { contentType, cacheControl: '3600', upsert: false });
       if (storageError) throw storageError;
       const { data: record, error: dbError } = await supabase.from('captures').insert({ user_id: user.id, original_filename: filename, storage_path: stored.path, file_size_bytes: selectedFile.size, capture_format: ext, status: 'uploaded' }).select('id,original_filename,storage_path,file_size_bytes,capture_format,status,uploaded_at').single();
@@ -226,7 +233,7 @@ function App({ user, onSignOut }) {
     setAnalysisResult(null);
     if (capture.file_size_bytes > 4 * 1024 * 1024) {
       setAnalysisError(true);
-      setAnalysisMessage('This Vercel serverless test endpoint currently accepts captures up to 4 MB. Larger-file processing will use a direct-storage backend workflow in the next phase.');
+      setAnalysisMessage('The current serverless analysis endpoint accepts files up to 4 MB. Larger captures are safely stored but need the separately deployed worker service for analysis.');
       return;
     }
     setAnalyzingId(capture.id);
@@ -235,7 +242,10 @@ function App({ user, onSignOut }) {
       if (downloadError) throw downloadError;
       const form = new FormData();
       form.append('file', blob, capture.original_filename);
-      const response = await fetch('/api/analyze', { method: 'POST', body: form });
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData.session?.access_token;
+      if (!accessToken) throw new Error('Your session expired. Please sign in again.');
+      const response = await fetch('/api/analyze', { method: 'POST', headers: { Authorization: 'Bearer ' + accessToken }, body: form });
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || 'Analysis API request failed.');
       const now = new Date().toISOString();
@@ -259,7 +269,7 @@ function App({ user, onSignOut }) {
         title: f.title,
         description: f.description,
         severity: f.severity,
-        confidence: f.confidence,
+        confidence: Math.round((f.confidence || 0) * 100),
         source_ip: f.source_ip || null,
         destination_ip: f.destination_ip || null,
         evidence: f.evidence || {}
@@ -268,7 +278,7 @@ function App({ user, onSignOut }) {
         const { error: alertsError } = await supabase.from('alerts').insert(alertRows);
         if (alertsError) throw alertsError;
       }
-      await supabase.from('captures').update({ status: 'analyzed' }).eq('id', capture.id).eq('user_id', user.id);
+      await supabase.from('captures').update({ status: 'completed' }).eq('id', capture.id).eq('user_id', user.id);
       setAnalysisResult({ ...result, analysis_id: analysis.id, alerts_saved: alertRows.length });
       setAnalysisMessage('Analysis completed. Results and detections were saved to your workspace.');
       await Promise.all([loadCaptures(), loadAlerts(), loadIncidents()]);
@@ -279,6 +289,9 @@ function App({ user, onSignOut }) {
       setAnalyzingId(null);
     }
   }
+  const openAlertCount = alerts.filter(a => !['dismissed','resolved'].includes(a.status)).length;
+  const activeIncidentCount = incidents.filter(i => !['resolved','closed'].includes(i.status)).length;
+  const totalPackets = analyses.reduce((sum, item) => sum + Number(item.packet_count || 0), 0);
   const visibleAlerts = alerts.filter(a => [a.title,a.detail,a.source,a.id,a.rule_id].join(' ').toLowerCase().includes(query.toLowerCase()));
 
   return <div className="app-shell">
@@ -294,17 +307,17 @@ function App({ user, onSignOut }) {
       <section className="content">
         <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot"/> NETWORK DEFENSE CENTER</div><h1>{active === 'Overview' ? 'Security overview' : active}</h1><p>Monitor network evidence, investigate detections, and manage incidents.</p></div><button className="primary-button" onClick={()=>setShowUpload(true)}><FileUp size={17}/> Upload PCAP</button></div>
 
-        <div className="notice"><div className="notice-icon"><Activity size={18}/></div><div><b>Evidence workspace</b><span>Private PCAP storage is connected. Packet parsing and detection processing are the next build steps.</span></div><span className="notice-tag">PHASE 2</span></div>
+        <div className="notice"><div className="notice-icon"><Activity size={18}/></div><div><b>Evidence workspace</b><span>Private PCAP storage, Scapy analysis, evidence-based alerts, and incident workflows are connected.</span></div><span className="notice-tag">CONNECTED</span></div>
 
         <div className="metric-grid">
           <Metric icon={FileSearch} label="PCAP captures" value={String(captures.length)} sub="Your uploaded evidence" tone="blue"/>
-          <Metric icon={ShieldAlert} label="Open alerts" value="0" sub="Awaiting first analysis" tone="orange"/>
-          <Metric icon={Fingerprint} label="Active incidents" value="0" sub="No incidents created" tone="purple"/>
-          <Metric icon={Wifi} label="Packets analyzed" value="0" sub="Analysis engine pending" tone="green"/>
+          <Metric icon={ShieldAlert} label="Open alerts" value={String(openAlertCount)} sub="Unresolved detections" tone="orange"/>
+          <Metric icon={Fingerprint} label="Active incidents" value={String(activeIncidentCount)} sub="Open investigations" tone="purple"/>
+          <Metric icon={Wifi} label="Packets analyzed" value={totalPackets.toLocaleString()} sub={analyses.length + " analysis run(s)"} tone="green"/>
         </div>
 
         <div className="section-grid">
-          <section className="panel upload-panel"><div className="panel-heading"><div><h2>Start an investigation</h2><p>Upload an authorized packet capture to begin analysis.</p></div><span className="panel-icon"><UploadCloud size={19}/></span></div><button className="dropzone" onClick={()=>setShowUpload(true)}><div className="upload-symbol"><UploadCloud size={23}/></div><b>Upload a PCAP / PCAPNG file</b><span>Choose a capture file to prepare an investigation</span><small>PCAP · PCAPNG · Max 50 MB</small></button><div className="panel-foot"><ShieldCheck size={14}/> Evidence storage is private and access-controlled.</div></section>
+          <section className="panel upload-panel"><div className="panel-heading"><div><h2>Start an investigation</h2><p>Upload an authorized packet capture to begin analysis.</p></div><span className="panel-icon"><UploadCloud size={19}/></span></div><button className="dropzone" onClick={()=>setShowUpload(true)}><div className="upload-symbol"><UploadCloud size={23}/></div><b>Upload a PCAP / PCAPNG file</b><span>Upload authorized PCAP evidence for packet parsing and detection</span><small>PCAP · PCAPNG · Max 50 MB</small></button><div className="panel-foot"><ShieldCheck size={14}/> Evidence storage is private and access-controlled.</div></section>
           <section className="panel activity-panel"><div className="panel-heading"><div><h2>Investigation workflow</h2><p>Core analysis pipeline</p></div><span className="live-pill"><i/> READY FOR BUILD</span></div><div className="workflow">{[['01','Capture upload','Store evidence securely'],['02','Packet parsing','Extract protocol and flow metadata'],['03','Detection engine','Evaluate evidence against rules'],['04','Analyst review','Triage alerts and create incidents']].map(([n,t,d],i)=><div className="workflow-step" key={n}><div className="step-num">{n}</div><div><b>{t}</b><span>{d}</span></div>{i<3 && <div className="step-line"/>}</div>)}</div></section>
         </div>
 
@@ -327,7 +340,7 @@ function App({ user, onSignOut }) {
               <td><div className="alert-title">{item.title}</div><div className="alert-detail">{item.id.slice(0,8)} · {item.description || 'No description'}</div><button className="text-action" onClick={()=>openInvestigation(item)}>Open investigation</button></td>
               <td><span className={'severity '+item.severity}>{item.severity}</span></td><td><span className="severity low">{item.status}</span></td>
               <td className="mono muted">{new Date(item.created_at).toLocaleString()}</td>
-              <td><select className="incident-status" value={item.status} disabled={!!incidentBusy} onChange={e=>updateIncidentStatus(item.id,e.target.value)}><option value="open">Open</option><option value="in_progress">In Progress</option><option value="resolved">Resolved</option></select><button className="text-action" disabled={!!incidentBusy} onClick={()=>exportIncidentReport(item)}>Export report</button></td>
+              <td><select className="incident-status" value={item.status} disabled={!!incidentBusy} onChange={e=>updateIncidentStatus(item.id,e.target.value)}><option value="open">Open</option><option value="investigating">Investigating</option><option value="contained">Contained</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select><button className="text-action" disabled={!!incidentBusy} onClick={()=>exportIncidentReport(item)}>Export report</button></td>
             </tr>) : <tr><td colSpan="5" className="empty">No incidents yet. Create an incident from a saved detection.</td></tr>}
           </tbody></table></div><div className="table-footer"><span>{incidents.length} incident(s)</span><span>Owner-scoped workspace records</span></div>
           {selectedIncident && <div className="investigation-detail">
