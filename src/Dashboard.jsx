@@ -100,7 +100,7 @@ function App({ user, onSignOut }) {
       const { data: incident, error } = await supabase.from('incidents').insert({
         user_id: user.id,
         title: alert.title,
-        description: (alert.description || alert.detail || '') + '\\n\\nCreated from detection ' + alert.id + ' (' + alert.rule_id + ').',
+        description: (alert.description || alert.detail || '') + '\n\nCreated from detection ' + alert.id + ' (' + alert.rule_id + ').',
         severity: alert.severity,
         status: 'open'
       }).select('id').single();
