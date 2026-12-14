@@ -26,6 +26,8 @@ function App({ user, onSignOut }) {
   const [loadingIncidents, setLoadingIncidents] = useState(true);
   const [incidentBusy, setIncidentBusy] = useState(null);
   const [incidentMessage, setIncidentMessage] = useState('');
+  const [incidentMessageError, setIncidentMessageError] = useState(false);
+  const [toast, setToast] = useState(null);
   const [selectedIncident, setSelectedIncident] = useState(null);
   const [incidentNotes, setIncidentNotes] = useState([]);
   const [noteDraft, setNoteDraft] = useState('');
@@ -81,6 +83,7 @@ function App({ user, onSignOut }) {
   useEffect(() => { loadCaptures(); loadAnalyses(); }, [user?.id]);
   useEffect(() => { loadAlerts(); }, [user?.id]);
   useEffect(() => { loadIncidents(); }, [user?.id]);
+  useEffect(() => { if (!toast) return; const timer = window.setTimeout(() => setToast(null), 4000); return () => window.clearTimeout(timer); }, [toast]);
 
   async function loadIncidents() {
     if (!user?.id) return;
@@ -96,6 +99,7 @@ function App({ user, onSignOut }) {
   async function createIncident(alert) {
     setIncidentBusy(alert.id);
     setIncidentMessage('');
+    setIncidentMessageError(false);
     try {
       const { data: incident, error } = await supabase.from('incidents').insert({
         user_id: user.id,
@@ -108,9 +112,14 @@ function App({ user, onSignOut }) {
       const { error: linkError } = await supabase.from('alerts').update({ incident_id: incident.id, status: 'triaged', triaged_at: new Date().toISOString() }).eq('id', alert.id).eq('user_id', user.id);
       if (linkError) { await supabase.from('incidents').delete().eq('id', incident.id).eq('user_id', user.id); throw linkError; }
       setIncidentMessage('Incident created and linked to detection.');
+      setIncidentMessageError(false);
+      setToast({ type: 'success', message: 'Incident created successfully.' });
       await Promise.all([loadAlerts(), loadIncidents()]);
+      setActive('Incidents');
+      window.setTimeout(() => document.getElementById('incidents')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 100);
     } catch (error) {
-      setIncidentMessage('Incident creation failed: ' + error.message);
+      setIncidentMessageError(true);
+      setIncidentMessage('Incident creation failed: ' + (error.message || 'Unknown database error'));
     } finally { setIncidentBusy(null); }
   }
 
@@ -224,6 +233,8 @@ function App({ user, onSignOut }) {
       setSelectedFile(null);
       setUploadMessage('Upload complete. Evidence is stored in your private workspace.');
       setUploadError(false);
+      setShowUpload(false);
+      setToast({ type: 'success', message: 'PCAP uploaded successfully. Evidence saved to your workspace.' });
     } catch (error) {
       setUploadError(true);
       setUploadMessage(error.message || 'Upload failed. Please try again.');
@@ -383,7 +394,7 @@ function App({ user, onSignOut }) {
         <section className="panel alerts-panel" id="alerts"><div className="panel-heading alerts-heading"><div><h2>Detection queue</h2><p>Rule-based findings saved from your PCAP analyses.</p></div><div className="table-actions"><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search detections"/></div><button className="outline-button" onClick={loadAlerts}><ArrowDownToLine size={15}/> Refresh alerts</button></div></div><div className="table-wrap"><table><thead><tr><th>DETECTION</th><th>SOURCE IP</th><th>SEVERITY</th><th>TIME</th><th></th></tr></thead><tbody>{loadingAlerts ? <tr><td colSpan="5" className="empty">Loading saved detections…</td></tr> : visibleAlerts.map(a=><tr key={a.id}><td><div className="alert-title">{a.title}</div><div className="alert-detail">{a.id} · {a.detail}</div><div className="alert-detail">{a.destination_ip ? "Destination: "+a.destination_ip+" · " : ""}{a.mitre_tactic ? "MITRE: "+a.mitre_tactic+" / "+a.mitre_technique : "MITRE mapping unavailable"}</div></td><td className="mono">{a.source}</td><td><span className={'severity '+a.severity.toLowerCase()}>{a.severity}</span></td><td className="mono muted">{a.time}</td><td>{a.incident_id ? <span className="severity low">Linked</span> : <button className="outline-button" onClick={()=>createIncident(a)} disabled={!!incidentBusy}>{incidentBusy===a.id ? 'Creating…' : 'Create incident'}</button>}</td></tr>)}{!loadingAlerts && visibleAlerts.length===0 && <tr><td colSpan="5" className="empty">No saved detections yet. Analyze a PCAP to populate this queue.</td></tr>}</tbody></table></div><div className="table-footer"><span>Showing {visibleAlerts.length} saved detection(s)</span><span>Detection engine: <b>Scapy · Rule-based</b></span></div></section>
         <section className="panel incidents-panel" id="incidents">
           <div className="panel-heading"><div><h2>Incident management</h2><p>Track investigations created from saved detections.</p></div><button className="outline-button" onClick={loadIncidents}>Refresh incidents</button></div>
-          {incidentMessage && <div className="upload-feedback">{incidentMessage}</div>}
+          {incidentMessage && <div className={incidentMessageError ? 'upload-feedback error' : 'upload-feedback'}>{incidentMessage}</div>}
           <div className="table-wrap"><table><thead><tr><th>INCIDENT</th><th>SEVERITY</th><th>STATUS</th><th>CREATED</th><th>UPDATE STATUS</th></tr></thead><tbody>
             {loadingIncidents ? <tr><td colSpan="5" className="empty">Loading incidents…</td></tr> : incidents.length ? incidents.map(item=><tr key={item.id}>
               <td><div className="alert-title">{item.title}</div><div className="alert-detail">{item.id.slice(0,8)} · {item.description || 'No description'}</div><button className="text-action" onClick={()=>openInvestigation(item)}>Open investigation</button></td>
@@ -402,6 +413,7 @@ function App({ user, onSignOut }) {
         <footer>NETFORENSIX <span>•</span> Turning Network Traffic into Security Intelligence <span className="footer-right">Build v0.2.0 · Scapy analysis</span></footer>
       </section>
     </main>
+    {toast && <div className={'app-toast ' + toast.type} role="status"><span>{toast.message}</span><button onClick={() => setToast(null)} aria-label="Dismiss notification"><X size={15}/></button></div>}
     {showUpload && <div className="modal-backdrop" onClick={()=>setShowUpload(false)}><div className="modal" onClick={e=>e.stopPropagation()}><div className="modal-head"><div><h2>Prepare PCAP upload</h2><p>Authorized network captures only.</p></div><button className="icon-button" onClick={()=>setShowUpload(false)}><X size={18}/></button></div><label className="file-picker"><UploadCloud size={23}/><b>{selectedFile ? selectedFile.name : 'Choose a PCAP / PCAPNG file'}</b><span>{selectedFile ? (selectedFile.size/1024/1024).toFixed(2)+' MB' : 'Maximum file size: 50 MB'}</span><input type="file" accept=".pcap,.pcapng,application/vnd.tcpdump.pcap,application/octet-stream" onChange={e=>setSelectedFile(e.target.files?.[0] || null)}/></label>{selectedFile && selectedFile.size > 50*1024*1024 && <p className="validation">File exceeds the 50 MB limit.</p>}<div className={uploadError ? "upload-feedback error" : "upload-feedback"}>{uploadMessage || "Only authorized PCAP evidence is accepted. Files are stored privately under your user ID."}</div><div className="modal-actions"><button className="outline-button" onClick={()=>setShowUpload(false)} disabled={uploading}>Close</button><button className="primary-button" onClick={uploadCapture} disabled={uploading || !selectedFile}>{uploading ? "Uploading…" : "Upload evidence"}</button></div></div></div>}
   </div>;
 }
