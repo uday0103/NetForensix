@@ -13,6 +13,9 @@ NetForensix is a web-based SOC investigation workspace for authorized PCAP/PCAPN
 - Explainable detections:
   - `NET-PORT-SWEEP-001`: multiple initial TCP SYN targets from one source.
   - `NET-DNS-VOLUME-001`: high DNS query-name diversity.
+  - `NET-DNS-LONG-LABEL-001`: repeated unusually long DNS labels (heuristic).
+  - `NET-HTTP-SENSITIVE-PATH-001`: requests to sensitive/common probe paths.
+- MITRE ATT&CK tactic/technique references are attached where the heuristic mapping is appropriate.
 - Supabase-backed alert queue and incident management.
 - Analyst notes, investigation timeline, and evidence-linked JSON report export.
 - Live dashboard metrics derived from saved captures, analyses, alerts, and incidents.
@@ -24,7 +27,9 @@ NetForensix is a web-based SOC investigation workspace for authorized PCAP/PCAPN
 - **Analysis API:** Python + FastAPI
 - **Packet parsing:** Scapy
 - **Database, authentication, and object storage:** Supabase
-- **Frontend/API hosting:** Vercel
+- **Frontend hosting:** Vercel
+- **Hosted analysis API:** Render (Docker blueprint included)
+- **Source control and CI:** GitHub
 - **Source control and CI:** GitHub
 
 ## Data model
@@ -44,8 +49,9 @@ Row Level Security is enabled. User-owned rows are restricted with `auth.uid() =
 Frontend (Vercel build environment):
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_PUBLISHABLE_KEY`
+- `VITE_ANALYSIS_API_URL` (optional; set to the Render service origin to enable the 50 MB hosted API)
 
-Analysis API (Vercel runtime environment):
+Analysis API (Render service environment):
 - `SUPABASE_URL`
 - `SUPABASE_PUBLISHABLE_KEY`
 - `ALLOWED_ORIGINS` (optional; defaults to the production frontend origin)
@@ -54,18 +60,19 @@ The API verifies the caller's Supabase access token against Supabase Auth before
 
 ## Deployment
 
-1. Connect this GitHub repository to Vercel.
-2. Set the frontend and API environment variables above for the Production environment.
-3. Set Supabase Auth Site URL to the deployed frontend origin and add the matching redirect URL.
-4. Deploy from `main`.
-5. Verify `/api/health` and test an authenticated PCAP upload/analysis.
-6. Review the GitHub Actions build workflow after each push.
+1. Connect this GitHub repository to Vercel for the React frontend.
+2. In Render, create a new Blueprint from this repository and apply `render.yaml`. Set `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and `ALLOWED_ORIGINS` as prompted.
+3. After Render creates the service, copy its HTTPS origin and add it to Vercel as `VITE_ANALYSIS_API_URL` (no trailing slash), then redeploy the frontend.
+4. Keep `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` configured in Vercel.
+5. Set Supabase Auth Site URL to `https://net-forensix.vercel.app` and add the matching redirect URL.
+6. Verify the Render `/health` endpoint and test an authenticated PCAP upload/analysis.
+7. Review the GitHub Actions workflow after each push.
 
 ## Current operational limits
 
 - The private evidence bucket accepts uploads up to 50 MB.
-- The current Vercel serverless analysis request is intentionally limited to 4 MB. Larger captures can be stored, but require a separately deployed asynchronous worker before they can be analyzed. Do not treat a stored capture as an analyzed capture.
-- The analysis API is authenticated, but production hardening should add rate limiting, request quotas, structured audit logging, and malware/resource isolation for untrusted packet files.
+- The included Render Docker service accepts captures up to 50 MB. Until Render is deployed and `VITE_ANALYSIS_API_URL` is configured in Vercel, the Vercel fallback remains limited to 4 MB. The Render free tier may spin down when idle.
+- The analysis API verifies Supabase access tokens. Production hardening should still add rate limiting, request quotas, structured audit logging, and stronger resource isolation for untrusted packet files.
 - Current detections are heuristic and intentionally limited. A finding is an investigation lead, not proof of compromise; absence of findings does not prove benign traffic.
 - JSON incident exports are evidence snapshots, not digitally signed or court-certified forensic reports.
 - Live packet capture is not performed by the browser. It requires a separately authorized endpoint sensor or network tap.
