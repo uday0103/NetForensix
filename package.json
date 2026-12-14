@@ -10,12 +10,11 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "2.120.0",
-    "@vitejs/plugin-react": "latest",
-    "vite": "latest",
-    "typescript": "latest",
-    "react": "latest",
-    "react-dom": "latest",
-    "lucide-react": "latest"
+    "@vitejs/plugin-react": "6.3.1",
+    "vite": "8.4.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "lucide-react": "1.91.0"
   },
   "devDependencies": {}
 }
