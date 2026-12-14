@@ -1,9 +1,10 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from fastapi import HTTPException
 
-from backend.main import app, health, require_authenticated_user, enforce_analysis_rate_limit, _rate_events, _rate_lock
+from backend.main import app, health, require_authenticated_user, enforce_analysis_rate_limit
 from backend.detection_rules import detect_dns_tunneling, detect_horizontal_sweeps, shannon_entropy
 
 
@@ -41,24 +42,26 @@ class DnsTunnelingDetectionTests(unittest.TestCase):
 
 
 class RateLimitTests(unittest.TestCase):
-    def setUp(self):
-        with _rate_lock:
-            _rate_events.clear()
+    @patch("backend.main.urllib.request.urlopen")
+    def test_allows_when_shared_limit_rpc_returns_true(self, mocked_urlopen):
+        mocked_urlopen.return_value.__enter__.return_value.read.return_value = b"true"
+        enforce_analysis_rate_limit("127.0.0.1", "valid-access-token")
+        request = mocked_urlopen.call_args.args[0]
+        self.assertTrue(request.full_url.endswith("/rest/v1/rpc/consume_analysis_rate_limit"))
+        self.assertEqual(request.get_method(), "POST")
 
-    def test_allows_requests_under_limit(self):
-        enforce_analysis_rate_limit('user-a:127.0.0.1', now=100)
-        enforce_analysis_rate_limit('user-a:127.0.0.1', now=101)
-
-    def test_rejects_request_over_limit(self):
+    @patch("backend.main.urllib.request.urlopen")
+    def test_rejects_when_shared_limit_rpc_returns_false(self, mocked_urlopen):
+        mocked_urlopen.return_value.__enter__.return_value.read.return_value = b"false"
         with self.assertRaises(HTTPException) as raised:
-            for tick in range(13):
-                enforce_analysis_rate_limit('user-b:127.0.0.1', now=100 + tick)
+            enforce_analysis_rate_limit("127.0.0.1", "valid-access-token")
         self.assertEqual(raised.exception.status_code, 429)
 
-    def test_window_expires_old_events(self):
-        for tick in range(12):
-            enforce_analysis_rate_limit('user-c:127.0.0.1', now=100 + tick)
-        enforce_analysis_rate_limit('user-c:127.0.0.1', now=161)
+    @patch("backend.main.urllib.request.urlopen", side_effect=TimeoutError("timeout"))
+    def test_fails_closed_when_shared_limit_is_unavailable(self, mocked_urlopen):
+        with self.assertRaises(HTTPException) as raised:
+            enforce_analysis_rate_limit("127.0.0.1", "valid-access-token")
+        self.assertEqual(raised.exception.status_code, 503)
 
 
 class HealthTests(unittest.TestCase):
