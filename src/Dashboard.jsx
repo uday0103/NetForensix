@@ -21,7 +21,7 @@ const nav = [
   { label:'Network Map', icon:Network },
 ];
 
-function App() {
+function App({ user, onSignOut }) {
   const [active, setActive] = useState('Overview');
   const [query, setQuery] = useState('');
   const [showUpload, setShowUpload] = useState(false);
@@ -34,11 +34,11 @@ function App() {
       <div className="brand"><div className="brand-mark"><Shield size={21}/></div><div><strong>NetForensix</strong><span>SECURITY OPERATIONS</span></div></div>
       <div className="workspace-label">WORKSPACE</div>
       <nav>{nav.map(item => <button key={item.label} className={active===item.label?'nav-item active':'nav-item'} onClick={()=>setActive(item.label)}><item.icon size={17}/><span>{item.label}</span>{item.count && <small>{item.count}</small>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="status-card"><span className="pulse"></span><div><b>Platform status</b><small>Core services online</small></div><ShieldCheck size={16}/></div><button className="nav-item"><SlidersHorizontal size={17}/>Settings</button><button className="nav-item"><CircleHelp size={17}/>Documentation</button><div className="profile"><div className="avatar">A</div><div><b>Security Analyst</b><small>Analyst workspace</small></div><ChevronDown size={15}/></div></div>
+      <div className="sidebar-bottom"><div className="status-card"><span className="pulse"></span><div><b>Platform status</b><small>Core services online</small></div><ShieldCheck size={16}/></div><button className="nav-item"><SlidersHorizontal size={17}/>Settings</button><button className="nav-item"><CircleHelp size={17}/>Documentation</button><div className="profile"><div className="avatar">{(user?.email || "A").slice(0,1).toUpperCase()}</div><div><b>{user?.email || "Signed-in analyst"}</b><small>Authenticated workspace</small></div><button className="signout-button" onClick={onSignOut}>Sign out</button></div></div>
     </aside>
 
     <main className="main">
-      <header className="topbar"><div className="crumb">Workspace <span>/</span> <b>{active}</b></div><div className="top-actions"><div className="env"><i/> DEVELOPMENT</div><button className="icon-button" aria-label="Notifications"><Bell size={18}/><em/></button><div className="top-avatar">A</div></div></header>
+      <header className="topbar"><div className="crumb">Workspace <span>/</span> <b>{active}</b></div><div className="top-actions"><div className="env"><i/> DEVELOPMENT</div><button className="icon-button" aria-label="Notifications"><Bell size={18}/><em/></button><div className="top-avatar">{(user?.email || "A").slice(0,1).toUpperCase()}</div></div></header>
       <section className="content">
         <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot"/> NETWORK DEFENSE CENTER</div><h1>{active === 'Overview' ? 'Security overview' : active}</h1><p>Monitor network evidence, investigate detections, and manage incidents.</p></div><button className="primary-button" onClick={()=>setShowUpload(true)}><FileUp size={17}/> Upload PCAP</button></div>
 
