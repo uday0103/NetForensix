@@ -229,6 +229,32 @@ function App({ user, onSignOut }) {
       setUploadMessage(error.message || 'Upload failed. Please try again.');
     } finally { setUploading(false); }
   }
+  async function removeSampleCaptures() {
+    const samples = captures.filter(item => item.original_filename.toLowerCase() === 'ipv4frags.pcap');
+    if (!samples.length) return;
+    if (!window.confirm('Delete ' + samples.length + ' test PCAP capture(s), their analysis records, and stored evidence files? This cannot be undone.')) return;
+    setIncidentMessage('');
+    setUploading(true);
+    try {
+      const ids = samples.map(item => item.id);
+      const paths = samples.map(item => item.storage_path);
+      const { error: storageError } = await supabase.storage.from('pcap-evidence').remove(paths);
+      if (storageError) throw storageError;
+      const { error: alertsError } = await supabase.from('alerts').delete().in('capture_id', ids).eq('user_id', user.id);
+      if (alertsError) throw alertsError;
+      const { error: analysesError } = await supabase.from('analyses').delete().in('capture_id', ids).eq('user_id', user.id);
+      if (analysesError) throw analysesError;
+      const { error: capturesError } = await supabase.from('captures').delete().in('id', ids).eq('user_id', user.id);
+      if (capturesError) throw capturesError;
+      setAnalysisMessage('Removed ' + samples.length + ' test capture(s) and their linked analysis data.');
+      setAnalysisError(false);
+      await Promise.all([loadCaptures(), loadAnalyses(), loadAlerts(), loadIncidents()]);
+    } catch (error) {
+      setAnalysisError(true);
+      setAnalysisMessage('Test-data cleanup did not finish: ' + error.message + '. Check storage and database records before retrying.');
+    } finally { setUploading(false); }
+  }
+
   async function analyzeCapture(capture) {
     setAnalysisMessage('');
     setAnalysisError(false);
@@ -323,7 +349,7 @@ function App({ user, onSignOut }) {
           <section className="panel activity-panel"><div className="panel-heading"><div><h2>Investigation workflow</h2><p>Core analysis pipeline</p></div><span className="live-pill"><i/> PIPELINE READY</span></div><div className="workflow">{[['01','Capture upload','Store evidence securely'],['02','Packet parsing','Extract protocol and flow metadata'],['03','Detection engine','Evaluate evidence against rules'],['04','Analyst review','Triage alerts and create incidents']].map(([n,t,d],i)=><div className="workflow-step" key={n}><div className="step-num">{n}</div><div><b>{t}</b><span>{d}</span></div>{i<3 && <div className="step-line"/>}</div>)}</div></section>
         </div>
 
-        <section className="panel captures-panel"><div className="panel-heading"><div><h2>Recent PCAP evidence</h2><p>Files stored in your private account.</p></div><button className="outline-button" onClick={loadCaptures}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>FILE</th><th>FORMAT</th><th>SIZE</th><th>STATUS</th><th>UPLOADED</th><th>ACTION</th></tr></thead><tbody>{loadingCaptures ? <tr><td colSpan="6" className="empty">Loading captures…</td></tr> : captures.length ? captures.map(file=><tr key={file.id}><td><div className="alert-title">{file.original_filename}</div><div className="alert-detail">{file.id.slice(0,8)}</div></td><td className="mono">{file.capture_format.toUpperCase()}</td><td className="mono">{(file.file_size_bytes/1024/1024).toFixed(2)} MB</td><td><span className="severity low">{file.status}</span></td><td className="mono muted">{new Date(file.uploaded_at).toLocaleString()}</td><td><button className="outline-button" onClick={()=>analyzeCapture(file)} disabled={!!analyzingId}>{analyzingId===file.id ? "Analyzing…" : "Analyze"}</button></td></tr>) : <tr><td colSpan="6" className="empty">No PCAP evidence uploaded yet.</td></tr>}</tbody></table></div><div className="table-footer"><span>{captures.length} stored capture(s)</span><span>Private bucket · Owner-only access</span></div></section>
+        <section className="panel captures-panel"><div className="panel-heading"><div><h2>Recent PCAP evidence</h2><p>Files stored in your private account.</p></div><div className="table-actions"><button className="outline-button" onClick={loadCaptures}>Refresh</button>{captures.some(file=>file.original_filename.toLowerCase()==='ipv4frags.pcap') && <button className="outline-button" onClick={removeSampleCaptures} disabled={uploading}>Remove test captures</button>}</div></div><div className="table-wrap"><table><thead><tr><th>FILE</th><th>FORMAT</th><th>SIZE</th><th>STATUS</th><th>UPLOADED</th><th>ACTION</th></tr></thead><tbody>{loadingCaptures ? <tr><td colSpan="6" className="empty">Loading captures…</td></tr> : captures.length ? captures.map(file=><tr key={file.id}><td><div className="alert-title">{file.original_filename}</div><div className="alert-detail">{file.id.slice(0,8)}</div></td><td className="mono">{file.capture_format.toUpperCase()}</td><td className="mono">{(file.file_size_bytes/1024/1024).toFixed(2)} MB</td><td><span className="severity low">{file.status}</span></td><td className="mono muted">{new Date(file.uploaded_at).toLocaleString()}</td><td><button className="outline-button" onClick={()=>analyzeCapture(file)} disabled={!!analyzingId}>{analyzingId===file.id ? "Analyzing…" : "Analyze"}</button></td></tr>) : <tr><td colSpan="6" className="empty">No PCAP evidence uploaded yet.</td></tr>}</tbody></table></div><div className="table-footer"><span>{captures.length} stored capture(s)</span><span>Private bucket · Owner-only access</span></div></section>
         {(analysisMessage || analysisResult) && <section className="panel analysis-results"><div className="panel-heading"><div><h2>PCAP analysis result</h2><p>{analysisMessage}</p></div></div>
           {analysisError && <div className="upload-feedback error">{analysisMessage}</div>}
           {analysisResult && <>
