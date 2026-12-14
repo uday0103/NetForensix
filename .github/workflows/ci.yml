@@ -27,6 +27,10 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install -r requirements.txt
       - run: python -m pip install pip-audit
-      - run: pip-audit -r requirements.txt
+      - name: Audit Python dependencies
+        run: |
+          pip-audit -r requirements.txt --format=json > pip-audit.json || AUDIT_STATUS=$?
+          cat pip-audit.json
+          exit ${AUDIT_STATUS:-0}
       - run: python -m compileall -q backend api
       - run: python -m unittest discover -s backend/tests
