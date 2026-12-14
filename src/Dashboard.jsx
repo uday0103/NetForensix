@@ -274,7 +274,7 @@ function App({ user, onSignOut }) {
       const { data: sessionData } = await supabase.auth.getSession();
       const accessToken = sessionData.session?.access_token;
       if (!accessToken) throw new Error('Your session expired. Please sign in again.');
-      const apiBase = (import.meta.env.VITE_ANALYSIS_API_URL || '').replace(/\\/$/, '');
+      const apiBase = (import.meta.env.VITE_ANALYSIS_API_URL || '').replace(/\/$/, '');
       const response = await fetch(apiBase ? apiBase + '/analyze' : '/api/analyze', { method: 'POST', headers: { Authorization: 'Bearer ' + accessToken }, body: form });
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || 'Analysis API request failed.');
