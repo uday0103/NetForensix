@@ -18,6 +18,8 @@ const nav = [
 function App({ user, onSignOut }) {
   const [active, setActive] = useState('Overview');
   const [query, setQuery] = useState('');
+  const [alertSeverityFilter, setAlertSeverityFilter] = useState('all');
+  const [alertStatusFilter, setAlertStatusFilter] = useState('all');
   const [showUpload, setShowUpload] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
   const [alerts, setAlerts] = useState([]);
@@ -97,6 +99,20 @@ function App({ user, onSignOut }) {
     if (error) { setIncidentMessage('Could not load incidents: ' + error.message); setIncidentMessageError(true); }
     else { setIncidents(data || []); setIncidentMessage(''); setIncidentMessageError(false); }
     setLoadingIncidents(false);
+  }
+
+  async function updateAlertStatus(alertId, status) {
+    setIncidentBusy(alertId);
+    try {
+      const updates = { status, triaged_at: status === 'new' ? null : new Date().toISOString() };
+      const { data, error } = await supabase.from('alerts').update(updates).eq('id', alertId).eq('user_id', user.id).select('id,status,triaged_at').maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('No alert was updated. Refresh the queue and try again.');
+      setAlerts(current => current.map(item => item.id === alertId ? { ...item, status: data.status, triaged_at: data.triaged_at } : item));
+      setToast({ type: 'success', message: 'Alert status updated to ' + status + '.' });
+    } catch (error) {
+      setToast({ type: 'error', message: 'Alert status update failed: ' + error.message });
+    } finally { setIncidentBusy(null); }
   }
 
   async function createIncident(alert) {
@@ -377,7 +393,7 @@ function App({ user, onSignOut }) {
   const openAlertCount = alerts.filter(a => !['dismissed','resolved'].includes(a.status)).length;
   const activeIncidentCount = incidents.filter(i => !['resolved','closed'].includes(i.status)).length;
   const totalPackets = analyses.reduce((sum, item) => sum + Number(item.packet_count || 0), 0);
-  const visibleAlerts = alerts.filter(a => [a.title,a.detail,a.source,a.id,a.rule_id].join(' ').toLowerCase().includes(query.toLowerCase()));
+  const visibleAlerts = alerts.filter(a => [a.title,a.detail,a.source,a.id,a.rule_id].join(' ').toLowerCase().includes(query.toLowerCase()) && (alertSeverityFilter === 'all' || String(a.severity).toLowerCase() === alertSeverityFilter) && (alertStatusFilter === 'all' || (a.status || 'new') === alertStatusFilter));
   const visibleIncidents = incidents.filter(item => {
     const matchesText = [item.title,item.description,item.id].join(' ').toLowerCase().includes(incidentSearch.toLowerCase());
     const matchesSeverity = incidentSeverityFilter === 'all' || item.severity === incidentSeverityFilter;
@@ -444,7 +460,7 @@ function App({ user, onSignOut }) {
         </section>
         </>}
         {active === 'Alerts' && <>
-        <section className="panel alerts-panel" id="alerts"><div className="panel-heading alerts-heading"><div><h2>Detection queue</h2><p>Rule-based findings saved from your PCAP analyses.</p></div><div className="table-actions"><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search detections"/></div><button className="outline-button" onClick={loadAlerts}><ArrowDownToLine size={15}/> Refresh alerts</button></div></div><div className="table-wrap"><table><thead><tr><th>DETECTION</th><th>SOURCE IP</th><th>SEVERITY</th><th>TIME</th><th></th></tr></thead><tbody>{loadingAlerts ? <tr><td colSpan="5" className="empty">Loading saved detections…</td></tr> : visibleAlerts.map(a=><tr key={a.id}><td><div className="alert-title">{a.title}</div><div className="alert-detail">{a.id} · {a.detail}</div><div className="alert-detail">{a.destination_ip ? "Destination: "+a.destination_ip+" · " : ""}{a.mitre_tactic ? "MITRE: "+a.mitre_tactic+" / "+a.mitre_technique : "MITRE mapping unavailable"}</div></td><td className="mono">{a.source}</td><td><span className={'severity '+a.severity.toLowerCase()}>{a.severity}</span></td><td className="mono muted">{a.time}</td><td>{a.incident_id ? <span className="severity low">Linked</span> : <button className="outline-button" onClick={()=>createIncident(a)} disabled={!!incidentBusy}>{incidentBusy===a.id ? 'Creating…' : 'Create incident'}</button>}</td></tr>)}{!loadingAlerts && visibleAlerts.length===0 && <tr><td colSpan="5" className="empty">No saved detections yet. Analyze a PCAP to populate this queue.</td></tr>}</tbody></table></div><div className="table-footer"><span>Showing {visibleAlerts.length} saved detection(s)</span><span>Detection engine: <b>Scapy · Rule-based</b></span></div></section>
+        <section className="panel alerts-panel" id="alerts"><div className="panel-heading alerts-heading"><div><h2>Detection queue</h2><p>Rule-based findings saved from your PCAP analyses.</p></div><div className="table-actions"><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search detections"/></div><select className="filter-select" value={alertSeverityFilter} onChange={e=>setAlertSeverityFilter(e.target.value)} aria-label="Filter alerts by severity"><option value="all">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select><select className="filter-select" value={alertStatusFilter} onChange={e=>setAlertStatusFilter(e.target.value)} aria-label="Filter alerts by status"><option value="all">All statuses</option><option value="new">New</option><option value="triaged">Triaged</option><option value="resolved">Resolved</option><option value="dismissed">Dismissed</option></select><button className="outline-button" onClick={loadAlerts}><ArrowDownToLine size={15}/> Refresh alerts</button></div></div><div className="table-wrap"><table><thead><tr><th>DETECTION</th><th>SOURCE IP</th><th>SEVERITY</th><th>TIME</th><th></th></tr></thead><tbody>{loadingAlerts ? <tr><td colSpan="5" className="empty">Loading saved detections…</td></tr> : visibleAlerts.map(a=><tr key={a.id}><td><div className="alert-title">{a.title}</div><div className="alert-detail">{a.id} · {a.detail}</div><div className="alert-detail">{a.destination_ip ? "Destination: "+a.destination_ip+" · " : ""}{a.mitre_tactic ? "MITRE: "+a.mitre_tactic+" / "+a.mitre_technique : "MITRE mapping unavailable"}</div></td><td className="mono">{a.source}</td><td><span className={'severity '+a.severity.toLowerCase()}>{a.severity}</span></td><td className="mono muted">{a.time}</td><td><div className="alert-actions">{a.incident_id ? <span className="severity low">Linked</span> : <button className="outline-button" onClick={()=>createIncident(a)} disabled={!!incidentBusy}>{incidentBusy===a.id ? 'Working…' : 'Create incident'}</button>}<select className="filter-select alert-status-select" aria-label="Update alert status" value={a.status || 'new'} disabled={!!incidentBusy} onChange={e=>updateAlertStatus(a.id,e.target.value)}><option value="new">New</option><option value="triaged">Triaged</option><option value="resolved">Resolved</option><option value="dismissed">Dismissed</option></select></div></td></tr>)}{!loadingAlerts && visibleAlerts.length===0 && <tr><td colSpan="5" className="empty">No saved detections yet. Analyze a PCAP to populate this queue.</td></tr>}</tbody></table></div><div className="table-footer"><span>Showing {visibleAlerts.length} saved detection(s)</span><span>Detection engine: <b>Scapy · Rule-based</b></span></div></section>
         </>}
         {active === 'Incidents' && <>
         <section className="panel incidents-panel" id="incidents">
