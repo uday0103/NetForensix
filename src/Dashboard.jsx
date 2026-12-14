@@ -33,11 +33,15 @@ function App({ user, onSignOut }) {
   const [uploadMessage, setUploadMessage] = useState('');
   const [uploadError, setUploadError] = useState(false);
   const [loadingCaptures, setLoadingCaptures] = useState(true);
+  const [analyzingId, setAnalyzingId] = useState(null);
+  const [analysisResult, setAnalysisResult] = useState(null);
+  const [analysisMessage, setAnalysisMessage] = useState('');
+  const [analysisError, setAnalysisError] = useState(false);
 
   async function loadCaptures() {
     if (!user?.id) return;
     setLoadingCaptures(true);
-    const { data, error } = await supabase.from('captures').select('id,original_filename,file_size_bytes,capture_format,status,uploaded_at').eq('user_id', user.id).order('uploaded_at', { ascending: false }).limit(20);
+    const { data, error } = await supabase.from('captures').select('id,original_filename,storage_path,file_size_bytes,capture_format,status,uploaded_at').eq('user_id', user.id).order('uploaded_at', { ascending: false }).limit(20);
     if (error) { setUploadError(true); setUploadMessage('Could not load capture history: ' + error.message); }
     else setCaptures(data || []);
     setLoadingCaptures(false);
@@ -59,7 +63,7 @@ function App({ user, onSignOut }) {
       const contentType = selectedFile.type || 'application/octet-stream';
       const { data: stored, error: storageError } = await supabase.storage.from('pcap-evidence').upload(path, selectedFile, { contentType, cacheControl: '3600', upsert: false });
       if (storageError) throw storageError;
-      const { data: record, error: dbError } = await supabase.from('captures').insert({ user_id: user.id, original_filename: filename, storage_path: stored.path, file_size_bytes: selectedFile.size, capture_format: ext, status: 'uploaded' }).select('id,original_filename,file_size_bytes,capture_format,status,uploaded_at').single();
+      const { data: record, error: dbError } = await supabase.from('captures').insert({ user_id: user.id, original_filename: filename, storage_path: stored.path, file_size_bytes: selectedFile.size, capture_format: ext, status: 'uploaded' }).select('id,original_filename,storage_path,file_size_bytes,capture_format,status,uploaded_at').single();
       if (dbError) {
         await supabase.storage.from('pcap-evidence').remove([stored.path]);
         throw dbError;
@@ -72,6 +76,65 @@ function App({ user, onSignOut }) {
       setUploadError(true);
       setUploadMessage(error.message || 'Upload failed. Please try again.');
     } finally { setUploading(false); }
+  }
+  async function analyzeCapture(capture) {
+    setAnalysisMessage('');
+    setAnalysisError(false);
+    setAnalysisResult(null);
+    if (capture.file_size_bytes > 4 * 1024 * 1024) {
+      setAnalysisError(true);
+      setAnalysisMessage('This Vercel serverless test endpoint currently accepts captures up to 4 MB. Larger-file processing will use a direct-storage backend workflow in the next phase.');
+      return;
+    }
+    setAnalyzingId(capture.id);
+    try {
+      const { data: blob, error: downloadError } = await supabase.storage.from('pcap-evidence').download(capture.storage_path);
+      if (downloadError) throw downloadError;
+      const form = new FormData();
+      form.append('file', blob, capture.original_filename);
+      const response = await fetch('/api/analyze', { method: 'POST', body: form });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.detail || 'Analysis API request failed.');
+      const now = new Date().toISOString();
+      const { data: analysis, error: analysisErrorDb } = await supabase.from('analyses').insert({
+        user_id: user.id,
+        capture_id: capture.id,
+        status: 'completed',
+        engine_version: '0.1.0',
+        started_at: now,
+        completed_at: now,
+        packet_count: result.packet_count,
+        protocol_summary: result.protocol_summary || {},
+        findings_summary: { findings: result.findings || [], dns_queries: result.dns_queries || [], top_source_ips: result.top_source_ips || [], top_destination_ips: result.top_destination_ips || [], top_conversations: result.top_conversations || [], http_requests: result.http_requests || [] }
+      }).select('id').single();
+      if (analysisErrorDb) throw analysisErrorDb;
+      const alertRows = (result.findings || []).map(f => ({
+        user_id: user.id,
+        capture_id: capture.id,
+        analysis_id: analysis.id,
+        rule_id: f.rule_id,
+        title: f.title,
+        description: f.description,
+        severity: f.severity,
+        confidence: f.confidence,
+        source_ip: f.source_ip || null,
+        destination_ip: f.destination_ip || null,
+        evidence: f.evidence || {}
+      }));
+      if (alertRows.length) {
+        const { error: alertsError } = await supabase.from('alerts').insert(alertRows);
+        if (alertsError) throw alertsError;
+      }
+      await supabase.from('captures').update({ status: 'analyzed' }).eq('id', capture.id).eq('user_id', user.id);
+      setAnalysisResult({ ...result, analysis_id: analysis.id, alerts_saved: alertRows.length });
+      setAnalysisMessage('Analysis completed. Results and detections were saved to your workspace.');
+      await loadCaptures();
+    } catch (error) {
+      setAnalysisError(true);
+      setAnalysisMessage(error.message || 'PCAP analysis failed.');
+    } finally {
+      setAnalyzingId(null);
+    }
   }
   const visibleAlerts = alerts.filter(a => [a.title,a.detail,a.source,a.id].join(' ').toLowerCase().includes(query.toLowerCase()));
 
@@ -102,8 +165,16 @@ function App({ user, onSignOut }) {
           <section className="panel activity-panel"><div className="panel-heading"><div><h2>Investigation workflow</h2><p>Core analysis pipeline</p></div><span className="live-pill"><i/> READY FOR BUILD</span></div><div className="workflow">{[['01','Capture upload','Store evidence securely'],['02','Packet parsing','Extract protocol and flow metadata'],['03','Detection engine','Evaluate evidence against rules'],['04','Analyst review','Triage alerts and create incidents']].map(([n,t,d],i)=><div className="workflow-step" key={n}><div className="step-num">{n}</div><div><b>{t}</b><span>{d}</span></div>{i<3 && <div className="step-line"/>}</div>)}</div></section>
         </div>
 
-        <section className="panel captures-panel"><div className="panel-heading"><div><h2>Recent PCAP evidence</h2><p>Files stored in your private account.</p></div><button className="outline-button" onClick={loadCaptures}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>FILE</th><th>FORMAT</th><th>SIZE</th><th>STATUS</th><th>UPLOADED</th></tr></thead><tbody>{loadingCaptures ? <tr><td colSpan="5" className="empty">Loading captures…</td></tr> : captures.length ? captures.map(file=><tr key={file.id}><td><div className="alert-title">{file.original_filename}</div><div className="alert-detail">{file.id.slice(0,8)}</div></td><td className="mono">{file.capture_format.toUpperCase()}</td><td className="mono">{(file.file_size_bytes/1024/1024).toFixed(2)} MB</td><td><span className="severity low">{file.status}</span></td><td className="mono muted">{new Date(file.uploaded_at).toLocaleString()}</td></tr>) : <tr><td colSpan="5" className="empty">No PCAP evidence uploaded yet.</td></tr>}</tbody></table></div><div className="table-footer"><span>{captures.length} stored capture(s)</span><span>Private bucket · Owner-only access</span></div></section>
-
+        <section className="panel captures-panel"><div className="panel-heading"><div><h2>Recent PCAP evidence</h2><p>Files stored in your private account.</p></div><button className="outline-button" onClick={loadCaptures}>Refresh</button></div><div className="table-wrap"><table><thead><tr><th>FILE</th><th>FORMAT</th><th>SIZE</th><th>STATUS</th><th>UPLOADED</th><th>ACTION</th></tr></thead><tbody>{loadingCaptures ? <tr><td colSpan="6" className="empty">Loading captures…</td></tr> : captures.length ? captures.map(file=><tr key={file.id}><td><div className="alert-title">{file.original_filename}</div><div className="alert-detail">{file.id.slice(0,8)}</div></td><td className="mono">{file.capture_format.toUpperCase()}</td><td className="mono">{(file.file_size_bytes/1024/1024).toFixed(2)} MB</td><td><span className="severity low">{file.status}</span></td><td className="mono muted">{new Date(file.uploaded_at).toLocaleString()}</td><td><button className="outline-button" onClick={()=>analyzeCapture(file)} disabled={!!analyzingId}>{analyzingId===file.id ? "Analyzing…" : "Analyze"}</button></td></tr>) : <tr><td colSpan="6" className="empty">No PCAP evidence uploaded yet.</td></tr>}</tbody></table></div><div className="table-footer"><span>{captures.length} stored capture(s)</span><span>Private bucket · Owner-only access</span></div></section>
+        {(analysisMessage || analysisResult) && <section className="panel analysis-results"><div className="panel-heading"><div><h2>PCAP analysis result</h2><p>{analysisMessage}</p></div></div>
+          {analysisError && <div className="upload-feedback error">{analysisMessage}</div>}
+          {analysisResult && <>
+            <div className="metric-grid"><Metric icon={Activity} label="Packets parsed" value={String(analysisResult.packet_count)} sub={analysisResult.filename} tone="blue"/><Metric icon={Network} label="Protocols" value={String(Object.keys(analysisResult.protocol_summary || {}).length)} sub="Observed protocol types" tone="green"/><Metric icon={ShieldAlert} label="Detections" value={String((analysisResult.findings || []).length)} sub={analysisResult.alerts_saved + " saved alert(s)"} tone="orange"/><Metric icon={Wifi} label="Capture size" value={(analysisResult.capture_bytes/1024).toFixed(1)+" KB"} sub="Parsed by Scapy" tone="purple"/></div>
+            <h3>Protocol summary</h3><pre className="analysis-json">{JSON.stringify(analysisResult.protocol_summary, null, 2)}</pre>
+            <h3>Detection findings</h3>{analysisResult.findings?.length ? analysisResult.findings.map((f,i)=><div className="finding-row" key={f.rule_id+i}><b>{f.title}</b><span className={"severity "+f.severity}>{f.severity}</span><p>{f.description}</p><small>{f.rule_id} · Confidence {Math.round((f.confidence || 0)*100)}%</small></div>) : <p className="empty">No configured rules matched this capture. This does not prove the traffic is benign.</p>}
+            <h3>Top source IPs</h3><pre className="analysis-json">{JSON.stringify(analysisResult.top_source_ips, null, 2)}</pre>
+          </>}
+        </section>}
         <section className="panel alerts-panel"><div className="panel-heading alerts-heading"><div><h2>Detection queue</h2><p>Illustrative interface rows — not live detections.</p></div><div className="table-actions"><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search detections"/></div><button className="outline-button" onClick={()=>setAlerts(initialAlerts)}><ArrowDownToLine size={15}/> Reset demo</button></div></div><div className="table-wrap"><table><thead><tr><th>DETECTION</th><th>SOURCE IP</th><th>SEVERITY</th><th>TIME</th><th></th></tr></thead><tbody>{visibleAlerts.map(a=><tr key={a.id}><td><div className="alert-title">{a.title}</div><div className="alert-detail">{a.id} · {a.detail}</div></td><td className="mono">{a.source}</td><td><span className={'severity '+a.severity.toLowerCase()}>{a.severity}</span></td><td className="mono muted">{a.time}</td><td><button className="row-action" aria-label="Open alert"><ArrowUpRight size={16}/></button></td></tr>)}{visibleAlerts.length===0 && <tr><td colSpan="5" className="empty">No matching demo rows.</td></tr>}</tbody></table></div><div className="table-footer"><span>Showing {visibleAlerts.length} illustrative rows</span><span>Detection engine: <b>Not connected</b></span></div></section>
         <footer>NETFORENSIX <span>•</span> Turning Network Traffic into Security Intelligence <span className="footer-right">Build v0.1.0 · Development</span></footer>
       </section>
