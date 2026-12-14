@@ -259,9 +259,10 @@ function App({ user, onSignOut }) {
     setAnalysisMessage('');
     setAnalysisError(false);
     setAnalysisResult(null);
-    if (capture.file_size_bytes > 4 * 1024 * 1024) {
+    const analysisLimit = import.meta.env.VITE_ANALYSIS_API_URL ? 50 * 1024 * 1024 : 4 * 1024 * 1024;
+    if (capture.file_size_bytes > analysisLimit) {
       setAnalysisError(true);
-      setAnalysisMessage('The current serverless analysis endpoint accepts files up to 4 MB. Larger captures are safely stored but need the separately deployed worker service for analysis.');
+      setAnalysisMessage('Analysis is limited to ' + (analysisLimit / 1024 / 1024) + ' MB on the currently configured API. Deploy the hosted analysis service and set VITE_ANALYSIS_API_URL to analyze larger captures.');
       return;
     }
     setAnalyzingId(capture.id);
@@ -273,7 +274,8 @@ function App({ user, onSignOut }) {
       const { data: sessionData } = await supabase.auth.getSession();
       const accessToken = sessionData.session?.access_token;
       if (!accessToken) throw new Error('Your session expired. Please sign in again.');
-      const response = await fetch('/api/analyze', { method: 'POST', headers: { Authorization: 'Bearer ' + accessToken }, body: form });
+      const apiBase = (import.meta.env.VITE_ANALYSIS_API_URL || '').replace(/\\/$/, '');
+      const response = await fetch(apiBase ? apiBase + '/analyze' : '/api/analyze', { method: 'POST', headers: { Authorization: 'Bearer ' + accessToken }, body: form });
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || 'Analysis API request failed.');
       const now = new Date().toISOString();
@@ -298,6 +300,9 @@ function App({ user, onSignOut }) {
         description: f.description,
         severity: f.severity,
         confidence: Math.round((f.confidence || 0) * 100),
+        mitre_tactic: f.mitre_tactic || null,
+        mitre_technique: f.mitre_technique || null,
+        destination_ip: f.destination_ip || null,
         source_ip: f.source_ip || null,
         destination_ip: f.destination_ip || null,
         evidence: f.evidence || {}
