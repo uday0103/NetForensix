@@ -9,9 +9,9 @@ import urllib.request
 from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from scapy.all import DNS, DNSQR, IP, IPv6, TCP, UDP, Raw, rdpcap
-from backend.detection_rules import detect_horizontal_sweeps
+from backend.detection_rules import detect_dns_tunneling, detect_horizontal_sweeps
 
-app = FastAPI(title="NetForensix Analysis API", version="0.2.0")
+app = FastAPI(title="NetForensix Analysis API", version="0.3.0")
 allowed_origins = os.getenv("ALLOWED_ORIGINS", "https://net-forensix.vercel.app").split(",")
 app.add_middleware(
     CORSMiddleware,
@@ -162,6 +162,8 @@ async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[s
             "mitre_tactic": "Command and Control",
             "mitre_technique": "T1071.004",
         })
+
+    findings.extend(detect_dns_tunneling(dns_queries))
 
     # HTTP request metadata is not proof of exploitation; flag sensitive administrative paths for review.
     sensitive_http = [item for item in http_requests if any(path in item["request"].lower() for path in ("/admin", "/wp-admin", "/.env", "/phpmyadmin", "../"))]
