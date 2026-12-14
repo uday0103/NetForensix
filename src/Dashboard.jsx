@@ -34,6 +34,7 @@ function App({ user, onSignOut }) {
   const [incidentSearch, setIncidentSearch] = useState('');
   const [incidentSeverityFilter, setIncidentSeverityFilter] = useState('all');
   const [incidentNotes, setIncidentNotes] = useState([]);
+  const [investigationAlerts, setInvestigationAlerts] = useState([]);
   const [noteDraft, setNoteDraft] = useState('');
   const [loadingInvestigation, setLoadingInvestigation] = useState(false);
   const [captures, setCaptures] = useState([]);
@@ -155,11 +156,13 @@ function App({ user, onSignOut }) {
     setSelectedIncident(incident);
     setLoadingInvestigation(true);
     setIncidentNotes([]);
-    const { data, error } = await supabase.from('analyst_notes')
-      .select('id,body,created_at').eq('incident_id', incident.id)
-      .eq('user_id', user.id).order('created_at', { ascending: true });
-    if (error) { setIncidentMessage('Could not load analyst notes: ' + error.message); setIncidentMessageError(true); }
-    else { setIncidentNotes(data || []); setIncidentMessage(''); setIncidentMessageError(false); }
+    setInvestigationAlerts([]);
+    const [notesResult, alertsResult] = await Promise.all([
+      supabase.from('analyst_notes').select('id,body,created_at').eq('incident_id', incident.id).eq('user_id', user.id).order('created_at', { ascending: true }),
+      supabase.from('alerts').select('id,title,description,severity,status,rule_id,source_ip,destination_ip,created_at,mitre_tactic,mitre_technique').eq('incident_id', incident.id).eq('user_id', user.id).order('created_at', { ascending: true })
+    ]);
+    if (notesResult.error || alertsResult.error) { setIncidentMessage('Could not load investigation evidence: ' + (notesResult.error || alertsResult.error).message); setIncidentMessageError(true); }
+    else { setIncidentNotes(notesResult.data || []); setInvestigationAlerts(alertsResult.data || []); setIncidentMessage(''); setIncidentMessageError(false); }
     setLoadingInvestigation(false);
   }
 
@@ -477,7 +480,8 @@ function App({ user, onSignOut }) {
           </tbody></table></div><div className="table-footer"><span>Showing {visibleIncidents.length} of {incidents.length} incident(s)</span><span>Owner-scoped workspace records</span></div>
           {selectedIncident && <div className="investigation-detail">
             <div className="panel-heading"><div><h3>Investigation workspace</h3><p>{selectedIncident.title} · {selectedIncident.id}</p></div><button className="outline-button" onClick={()=>setSelectedIncident(null)}>Close</button></div>
-            <div className="timeline"><div className="timeline-item"><b>Incident created</b><span>{new Date(selectedIncident.created_at).toLocaleString()}</span></div>{selectedIncident.updated_at && selectedIncident.updated_at!==selectedIncident.created_at && <div className="timeline-item"><b>Incident last updated</b><span>{new Date(selectedIncident.updated_at).toLocaleString()} · {selectedIncident.status}</span></div>}{incidentNotes.map(note=><div className="timeline-item" key={note.id}><b>Analyst note</b><span>{new Date(note.created_at).toLocaleString()}</span><p>{note.body}</p></div>)}{selectedIncident.resolved_at && <div className="timeline-item"><b>Incident resolved</b><span>{new Date(selectedIncident.resolved_at).toLocaleString()}</span></div>}</div>
+             <div className="investigation-evidence"><div className="evidence-heading"><b>Linked detections</b><span>{investigationAlerts.length} alert(s)</span></div>{investigationAlerts.length ? investigationAlerts.map(alert=><div className="linked-alert" key={alert.id}><div><b>{alert.title}</b><span>{alert.rule_id || 'Detection'} · {alert.source_ip || 'Unknown source'}{alert.destination_ip ? ' → '+alert.destination_ip : ''}</span><small>{alert.mitre_tactic ? alert.mitre_tactic+' / '+alert.mitre_technique : 'MITRE mapping not recorded'}</small></div><span className={'severity '+String(alert.severity || 'low').toLowerCase()}>{alert.severity}</span></div>) : <p className="empty">No linked detections.</p>}</div>
+             <div className="timeline"><div className="timeline-item"><b>Incident created</b><span>{new Date(selectedIncident.created_at).toLocaleString()}</span></div>{selectedIncident.updated_at && selectedIncident.updated_at!==selectedIncident.created_at && <div className="timeline-item"><b>Incident last updated</b><span>{new Date(selectedIncident.updated_at).toLocaleString()} · {selectedIncident.status}</span></div>}{investigationAlerts.map(alert=><div className="timeline-item" key={'alert-'+alert.id}><b>Detection linked · {alert.title}</b><span>{new Date(alert.created_at).toLocaleString()} · {alert.severity} · {alert.status}</span></div>)}{incidentNotes.map(note=><div className="timeline-item" key={note.id}><b>Analyst note</b><span>{new Date(note.created_at).toLocaleString()}</span><p>{note.body}</p></div>)}{selectedIncident.resolved_at && <div className="timeline-item"><b>Incident resolved</b><span>{new Date(selectedIncident.resolved_at).toLocaleString()}</span></div>}</div>
             <div className="notes-composer"><textarea value={noteDraft} onChange={e=>setNoteDraft(e.target.value)} placeholder="Add an evidence-based analyst note…" rows="3"/><button className="primary-button" disabled={!noteDraft.trim() || !!incidentBusy} onClick={saveAnalystNote}>{incidentBusy===selectedIncident.id ? 'Saving…' : 'Save note'}</button></div>
             {loadingInvestigation && <p className="empty">Loading investigation notes…</p>}{!loadingInvestigation && incidentNotes.length===0 && <p className="empty">No analyst notes yet. Add the first evidence-based note above.</p>}
           </div>}
