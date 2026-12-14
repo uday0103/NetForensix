@@ -11,7 +11,8 @@ NetForensix is a web-based SOC investigation workspace for authorized PCAP/PCAPN
 - SHA-256 evidence integrity hash recorded at upload.
 - Scapy parsing: packet count, protocol distribution, source/destination IPs, TCP conversations, DNS queries, and HTTP request metadata.
 - Explainable detections:
-  - `NET-PORT-SWEEP-001`: multiple initial TCP SYN targets from one source.
+  - `NET-PORT-SWEEP-001`: multiple initial TCP SYN targets from one source (vertical scan heuristic).
+  - `NET-HOST-SWEEP-001`: initial TCP SYNs from one source to at least 10 distinct hosts on the same destination port (horizontal scan heuristic).
   - `NET-DNS-VOLUME-001`: high DNS query-name diversity.
   - `NET-DNS-LONG-LABEL-001`: repeated unusually long DNS labels (heuristic).
   - `NET-HTTP-SENSITIVE-PATH-001`: requests to sensitive/common probe paths.
