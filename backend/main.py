@@ -13,8 +13,21 @@ from fastapi.middleware.cors import CORSMiddleware
 from scapy.all import DNS, DNSQR, IP, IPv6, TCP, UDP, Raw, rdpcap
 from backend.detection_rules import detect_dns_tunneling, detect_horizontal_sweeps
 
-app = FastAPI(title="NetForensix Analysis API", version="0.4.0")
+app = FastAPI(title="NetForensix Analysis API", version="0.5.0", docs_url=None, redoc_url=None, openapi_url=None)
 allowed_origins = os.getenv("ALLOWED_ORIGINS", "https://net-forensix.vercel.app").split(",")
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    response.headers["Content-Security-Policy"] = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+    return response
+
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[origin.strip() for origin in allowed_origins if origin.strip()],
