@@ -26,6 +26,10 @@ function App({ user, onSignOut }) {
   const [loadingIncidents, setLoadingIncidents] = useState(true);
   const [incidentBusy, setIncidentBusy] = useState(null);
   const [incidentMessage, setIncidentMessage] = useState('');
+  const [selectedIncident, setSelectedIncident] = useState(null);
+  const [incidentNotes, setIncidentNotes] = useState([]);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [loadingInvestigation, setLoadingInvestigation] = useState(false);
   const [captures, setCaptures] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState('');
@@ -49,7 +53,7 @@ function App({ user, onSignOut }) {
     if (!user?.id) return;
     setLoadingAlerts(true);
     const { data, error } = await supabase.from('alerts')
-      .select('id,title,description,severity,source_ip,destination_ip,status,created_at,rule_id,capture_id')
+      .select('id,title,description,severity,source_ip,destination_ip,status,created_at,rule_id,capture_id,incident_id,analysis_id,evidence,triaged_at')
       .eq('user_id', user.id)
       .order('created_at', { ascending: false })
       .limit(100);
@@ -100,6 +104,77 @@ function App({ user, onSignOut }) {
       await Promise.all([loadAlerts(), loadIncidents()]);
     } catch (error) {
       setIncidentMessage('Incident creation failed: ' + error.message);
+    } finally { setIncidentBusy(null); }
+  }
+
+  async function openInvestigation(incident) {
+    setSelectedIncident(incident);
+    setLoadingInvestigation(true);
+    setIncidentNotes([]);
+    const { data, error } = await supabase.from('analyst_notes')
+      .select('id,body,created_at').eq('incident_id', incident.id)
+      .eq('user_id', user.id).order('created_at', { ascending: true });
+    if (error) setIncidentMessage('Could not load analyst notes: ' + error.message);
+    else setIncidentNotes(data || []);
+    setLoadingInvestigation(false);
+  }
+
+  async function saveAnalystNote() {
+    if (!selectedIncident || !noteDraft.trim()) return;
+    setIncidentBusy(selectedIncident.id);
+    try {
+      const { data, error } = await supabase.from('analyst_notes').insert({
+        user_id: user.id, incident_id: selectedIncident.id, body: noteDraft.trim()
+      }).select('id,body,created_at').single();
+      if (error) throw error;
+      setIncidentNotes(current => [...current, data]);
+      setNoteDraft('');
+      setIncidentMessage('Analyst note saved.');
+    } catch (error) {
+      setIncidentMessage('Could not save note: ' + error.message);
+    } finally { setIncidentBusy(null); }
+  }
+
+  async function exportIncidentReport(incident) {
+    setIncidentBusy(incident.id);
+    setIncidentMessage('');
+    try {
+      const [alertResult, noteResult] = await Promise.all([
+        supabase.from('alerts').select('id,rule_id,title,description,severity,status,source_ip,destination_ip,created_at,evidence,capture_id,analysis_id').eq('incident_id', incident.id).eq('user_id', user.id),
+        supabase.from('analyst_notes').select('id,body,created_at').eq('incident_id', incident.id).eq('user_id', user.id).order('created_at', { ascending: true })
+      ]);
+      if (alertResult.error) throw alertResult.error;
+      if (noteResult.error) throw noteResult.error;
+      const captureIds = [...new Set((alertResult.data || []).map(a => a.capture_id).filter(Boolean))];
+      const analysisIds = [...new Set((alertResult.data || []).map(a => a.analysis_id).filter(Boolean))];
+      const [captureResult, analysisResultDb] = await Promise.all([
+        captureIds.length ? supabase.from('captures').select('id,original_filename,capture_format,file_size_bytes,file_sha256,uploaded_at,status').in('id', captureIds).eq('user_id', user.id) : Promise.resolve({data:[],error:null}),
+        analysisIds.length ? supabase.from('analyses').select('id,capture_id,engine_version,packet_count,protocol_summary,findings_summary,started_at,completed_at').in('id', analysisIds).eq('user_id', user.id) : Promise.resolve({data:[],error:null})
+      ]);
+      if (captureResult.error) throw captureResult.error;
+      if (analysisResultDb.error) throw analysisResultDb.error;
+      const report = {
+        report_type: 'NetForensix Incident Evidence Report',
+        generated_at: new Date().toISOString(),
+        incident,
+        related_alerts: alertResult.data || [],
+        analyst_notes: noteResult.data || [],
+        evidence_captures: captureResult.data || [],
+        analysis_records: analysisResultDb.data || [],
+        limitations: 'This report contains records available in the workspace at generation time. Detection findings are rule-based and require analyst validation.'
+      };
+      const blob = new Blob([JSON.stringify(report, null, 2)], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'netforensix-incident-' + incident.id + '.json';
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      setIncidentMessage('Evidence-linked JSON report exported.');
+    } catch (error) {
+      setIncidentMessage('Report export failed: ' + error.message);
     } finally { setIncidentBusy(null); }
   }
 
@@ -249,12 +324,18 @@ function App({ user, onSignOut }) {
           {incidentMessage && <div className="upload-feedback">{incidentMessage}</div>}
           <div className="table-wrap"><table><thead><tr><th>INCIDENT</th><th>SEVERITY</th><th>STATUS</th><th>CREATED</th><th>UPDATE STATUS</th></tr></thead><tbody>
             {loadingIncidents ? <tr><td colSpan="5" className="empty">Loading incidents…</td></tr> : incidents.length ? incidents.map(item=><tr key={item.id}>
-              <td><div className="alert-title">{item.title}</div><div className="alert-detail">{item.id.slice(0,8)} · {item.description || 'No description'}</div></td>
+              <td><div className="alert-title">{item.title}</div><div className="alert-detail">{item.id.slice(0,8)} · {item.description || 'No description'}</div><button className="text-action" onClick={()=>openInvestigation(item)}>Open investigation</button></td>
               <td><span className={'severity '+item.severity}>{item.severity}</span></td><td><span className="severity low">{item.status}</span></td>
               <td className="mono muted">{new Date(item.created_at).toLocaleString()}</td>
-              <td><select className="incident-status" value={item.status} disabled={!!incidentBusy} onChange={e=>updateIncidentStatus(item.id,e.target.value)}><option value="open">Open</option><option value="in_progress">In Progress</option><option value="resolved">Resolved</option></select></td>
+              <td><select className="incident-status" value={item.status} disabled={!!incidentBusy} onChange={e=>updateIncidentStatus(item.id,e.target.value)}><option value="open">Open</option><option value="in_progress">In Progress</option><option value="resolved">Resolved</option></select><button className="text-action" disabled={!!incidentBusy} onClick={()=>exportIncidentReport(item)}>Export report</button></td>
             </tr>) : <tr><td colSpan="5" className="empty">No incidents yet. Create an incident from a saved detection.</td></tr>}
           </tbody></table></div><div className="table-footer"><span>{incidents.length} incident(s)</span><span>Owner-scoped workspace records</span></div>
+          {selectedIncident && <div className="investigation-detail">
+            <div className="panel-heading"><div><h3>Investigation workspace</h3><p>{selectedIncident.title} · {selectedIncident.id}</p></div><button className="outline-button" onClick={()=>setSelectedIncident(null)}>Close</button></div>
+            <div className="timeline"><div className="timeline-item"><b>Incident created</b><span>{new Date(selectedIncident.created_at).toLocaleString()}</span></div>{selectedIncident.updated_at && selectedIncident.updated_at!==selectedIncident.created_at && <div className="timeline-item"><b>Incident last updated</b><span>{new Date(selectedIncident.updated_at).toLocaleString()} · {selectedIncident.status}</span></div>}{incidentNotes.map(note=><div className="timeline-item" key={note.id}><b>Analyst note</b><span>{new Date(note.created_at).toLocaleString()}</span><p>{note.body}</p></div>)}{selectedIncident.resolved_at && <div className="timeline-item"><b>Incident resolved</b><span>{new Date(selectedIncident.resolved_at).toLocaleString()}</span></div>}</div>
+            <div className="notes-composer"><textarea value={noteDraft} onChange={e=>setNoteDraft(e.target.value)} placeholder="Add an evidence-based analyst note…" rows="3"/><button className="primary-button" disabled={!noteDraft.trim() || !!incidentBusy} onClick={saveAnalystNote}>{incidentBusy===selectedIncident.id ? 'Saving…' : 'Save note'}</button></div>
+            {loadingInvestigation && <p className="empty">Loading investigation notes…</p>}
+          </div>}
         </section>
         <footer>NETFORENSIX <span>•</span> Turning Network Traffic into Security Intelligence <span className="footer-right">Build v0.1.0 · Development</span></footer>
       </section>
