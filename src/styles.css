@@ -25,3 +25,5 @@
 
 .app-toast{position:fixed;top:82px;right:24px;z-index:20;max-width:min(440px,calc(100vw - 32px));display:flex;align-items:center;gap:16px;padding:13px 15px;border-radius:9px;box-shadow:0 14px 45px #0008;font-size:12px;line-height:1.5;animation:toast-in .2s ease-out}.app-toast.success{background:#173a30;border:1px solid #34745d;color:#a2ebc9}.app-toast.error{background:#3b2028;border:1px solid #75404a;color:#ffb5b5}.app-toast button{border:0;background:transparent;color:inherit;display:grid;place-items:center;cursor:pointer;padding:2px}@keyframes toast-in{from{opacity:0;transform:translateY(-7px)}to{opacity:1;transform:translateY(0)}}
 @media(max-width:520px){.app-toast{top:72px;right:12px}}
+
+.incident-filters{display:flex;gap:10px;align-items:center;padding:0 18px 14px}.incident-filters .search-box{flex:1;max-width:420px;height:36px}.incident-filters .search-box input{width:100%}.incident-filters .incident-status{height:36px;max-width:170px}@media(max-width:520px){.incident-filters{flex-direction:column;align-items:stretch}.incident-filters .search-box{max-width:none}.incident-filters .incident-status{max-width:none;width:100%}}
