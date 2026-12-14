@@ -405,6 +405,20 @@ function App({ user, onSignOut }) {
     const matchesStatus = incidentStatusFilter === 'all' || item.status === incidentStatusFilter;
     return matchesText && matchesSeverity && matchesStatus;
   });
+  const severityBreakdown = ['critical','high','medium','low'].map(severity => ({
+    severity,
+    count: alerts.filter(alert => String(alert.severity || '').toLowerCase() === severity).length
+  }));
+  const maxSeverityCount = Math.max(1, ...severityBreakdown.map(item => item.count));
+  const ruleBreakdown = Object.entries(alerts.reduce((counts, alert) => {
+    const rule = alert.rule_id || 'Unclassified';
+    counts[rule] = (counts[rule] || 0) + 1;
+    return counts;
+  }, {})).sort((a,b) => b[1]-a[1]).slice(0,4);
+  const recentOverviewAlerts = alerts.slice(0,5);
+  const unresolvedHigh = alerts.filter(alert => ['critical','high'].includes(String(alert.severity || '').toLowerCase()) && !['dismissed','resolved'].includes(alert.status)).length;
+  const latestAnalysis = analyses[0] || null;
+
 
   return <div className="app-shell">
     <aside className="sidebar">
@@ -420,20 +434,47 @@ function App({ user, onSignOut }) {
         <div className="page-heading"><div><div className="eyebrow"><span className="eyebrow-dot"/> NETWORK DEFENSE CENTER</div><h1>{active === 'Overview' ? 'Security overview' : active}</h1><p>{({ 'Overview':'Monitor your network evidence and security operations at a glance.','PCAP Analysis':'Upload, inspect, and analyze packet-capture evidence.','Alerts':'Review and triage detections generated from your PCAP analyses.','Incidents':'Manage investigations, analyst notes, and evidence reports.','Network Map':'Explore endpoints, DNS observations, and conversations from analyzed traffic.','Reports':'Review detection trends and export workspace summaries.'})[active]}</p></div>{['Overview','PCAP Analysis'].includes(active) && <button className="primary-button" onClick={()=>setShowUpload(true)}><FileUp size={17}/> Upload PCAP</button>}</div>
 
         {active === 'Overview' && <>
-        <div className="notice"><div className="notice-icon"><Activity size={18}/></div><div><b>Evidence workspace</b><span>Private PCAP storage, Scapy analysis, evidence-based alerts, and incident workflows are connected.</span></div><span className="notice-tag">CONNECTED</span></div>
-
-        <div className="metric-grid">
-          <Metric icon={FileSearch} label="PCAP captures" value={String(captures.length)} sub="Your uploaded evidence" tone="blue"/>
-          <Metric icon={ShieldAlert} label="Open alerts" value={String(openAlertCount)} sub="Unresolved detections" tone="orange"/>
-          <Metric icon={Fingerprint} label="Active incidents" value={String(activeIncidentCount)} sub="Open investigations" tone="purple"/>
-          <Metric icon={Wifi} label="Packets analyzed" value={totalPackets.toLocaleString()} sub={analyses.length + " analysis run(s)"} tone="green"/>
-        </div>
-
-        <div className="section-grid">
-          <section className="panel upload-panel"><div className="panel-heading"><div><h2>Start an investigation</h2><p>Upload an authorized packet capture to begin analysis.</p></div><span className="panel-icon"><UploadCloud size={19}/></span></div><button className="dropzone" onClick={()=>setShowUpload(true)}><div className="upload-symbol"><UploadCloud size={23}/></div><b>Upload a PCAP / PCAPNG file</b><span>Upload authorized PCAP evidence for packet parsing and detection</span><small>PCAP · PCAPNG · Max 50 MB</small></button><div className="panel-foot"><ShieldCheck size={14}/> Evidence storage is private and access-controlled.</div></section>
-          <section className="panel activity-panel"><div className="panel-heading"><div><h2>Investigation workflow</h2><p>Core analysis pipeline</p></div><span className="live-pill"><i/> PIPELINE READY</span></div><div className="workflow">{[['01','Capture upload','Store evidence securely'],['02','Packet parsing','Extract protocol and flow metadata'],['03','Detection engine','Evaluate evidence against rules'],['04','Analyst review','Triage alerts and create incidents']].map(([n,t,d],i)=><div className="workflow-step" key={n}><div className="step-num">{n}</div><div><b>{t}</b><span>{d}</span></div>{i<3 && <div className="step-line"/>}</div>)}</div></section>
-        </div>
-
+          <div className="soc-intro">
+            <div><div className="eyebrow"><span className="eyebrow-dot"/> ANALYST WORKSPACE / NETWORK TELEMETRY</div><h1>Operations overview</h1><p>Evidence-led visibility across packet captures, detections and active investigations.</p></div>
+            <div className="soc-intro-actions"><span className="scope-chip"><span/> PCAP ANALYSIS SCOPE</span><button className="primary-button" onClick={()=>setShowUpload(true)}><FileUp size={16}/> Ingest evidence</button></div>
+          </div>
+          <div className="ops-strip">
+            <div><span className="ops-indicator good"/> <b>Workspace authenticated</b><small>Private analyst session</small></div>
+            <div><span className="ops-indicator cyan"/> <b>Analysis engine</b><small>Scapy · on-demand processing</small></div>
+            <div><span className="ops-indicator neutral"/> <b>Telemetry source</b><small>{captures.length} stored capture(s)</small></div>
+            <div className="ops-strip-note">No live packet monitoring</div>
+          </div>
+          <div className="ops-kpis">
+            <div className="ops-kpi"><span>CAPTURE FILES</span><strong>{captures.length}</strong><small>Private evidence store</small><FileSearch size={18}/></div>
+            <div className="ops-kpi"><span>UNRESOLVED ALERTS</span><strong>{openAlertCount}</strong><small>{unresolvedHigh} critical / high priority</small><ShieldAlert size={18}/></div>
+            <div className="ops-kpi"><span>ACTIVE INCIDENTS</span><strong>{activeIncidentCount}</strong><small>Open investigations</small><Fingerprint size={18}/></div>
+            <div className="ops-kpi"><span>PACKETS PROCESSED</span><strong>{totalPackets.toLocaleString()}</strong><small>{analyses.length} completed analysis run(s)</small><Activity size={18}/></div>
+          </div>
+          <div className="ops-main-grid">
+            <section className="panel ops-detections">
+              <div className="ops-panel-head"><div><span className="ops-overline">DETECTION QUEUE</span><h2>Recent findings</h2><p>Latest rule-based findings from analyzed PCAP evidence.</p></div><button className="text-action" onClick={()=>setActive('Alerts')}>Open alert queue <ArrowUpRight size={13}/></button></div>
+              {loadingAlerts ? <div className="empty">Loading detections…</div> : recentOverviewAlerts.length ? <div className="ops-alert-list">
+                {recentOverviewAlerts.map(alert=><button className="ops-alert-row" key={alert.id} onClick={()=>setActive('Alerts')}><span className={'ops-severity-mark '+String(alert.severity||'low').toLowerCase()} /><span className="ops-alert-copy"><b>{alert.title || alert.rule_id || 'Detection'}</b><small>{alert.rule_id || 'Rule not specified'} · {alert.source_ip || 'Source unavailable'}{alert.destination_ip ? ' → '+alert.destination_ip : ''}</small></span><span className={'severity '+String(alert.severity||'low').toLowerCase()}>{String(alert.severity||'low').toUpperCase()}</span><span className="ops-alert-time">{new Date(alert.created_at).toLocaleDateString()}</span></button>)}
+              </div> : <div className="ops-empty"><ShieldCheck size={22}/><b>No detections recorded</b><span>Upload and analyze an authorized PCAP to populate the detection queue.</span></div>}
+              <div className="ops-panel-foot"><span>{alerts.length} total saved detections</span><span>Analyst validation required</span></div>
+            </section>
+            <div className="ops-side-stack">
+              <section className="panel ops-severity"><div className="ops-panel-head"><div><span className="ops-overline">SEVERITY PROFILE</span><h2>Detection distribution</h2></div><span className="ops-total">{alerts.length} total</span></div>
+                {severityBreakdown.map(item=><div className="severity-meter" key={item.severity}><span>{item.severity}</span><div><i className={item.severity} style={{width:(item.count/maxSeverityCount*100)+'%'}}/></div><b>{item.count}</b></div>)}
+                <p className="ops-hint">Counts reflect saved alerts in this workspace, not live network activity.</p>
+              </section>
+              <section className="panel ops-source"><div className="ops-panel-head"><div><span className="ops-overline">EVIDENCE STATUS</span><h2>Latest analysis</h2></div><Activity size={17}/></div>
+                {latestAnalysis ? <div className="ops-evidence-detail"><b>Latest completed run</b><span>{Number(latestAnalysis.packet_count||0).toLocaleString()} packets processed</span><small>{latestAnalysis.created_at ? new Date(latestAnalysis.created_at).toLocaleString() : 'Analysis timestamp unavailable'}</small></div> : <div className="ops-no-evidence">No analysis runs yet. <button onClick={()=>setActive('PCAP Analysis')}>View PCAP evidence</button></div>}
+                <div className="ops-source-footer"><span>Stored captures</span><b>{captures.length}</b><span>Analysis runs</span><b>{analyses.length}</b></div>
+              </section>
+            </div>
+          </div>
+          <div className="ops-bottom-grid">
+            <section className="panel ops-rules"><div className="ops-panel-head"><div><span className="ops-overline">RULE ACTIVITY</span><h2>Most frequent detections</h2></div><span className="ops-total">TOP RULES</span></div>
+              {ruleBreakdown.length ? ruleBreakdown.map(([rule,count])=><div className="rule-row" key={rule}><code>{rule}</code><span>{count} event(s)</span></div>) : <div className="ops-no-evidence">No rule activity recorded yet.</div>}
+            </section>
+            <section className="panel ops-next"><div><span className="ops-overline">ANALYST ACTION</span><h2>Continue investigation</h2><p>Review high-priority findings, validate supporting packet evidence and promote confirmed activity into an incident.</p></div><div className="ops-next-actions"><button className="outline-button" onClick={()=>setActive('Alerts')}>Review detections</button><button className="outline-button" onClick={()=>setActive('Incidents')}>Open incidents</button></div></section>
+          </div>
         </>}
         {active === 'PCAP Analysis' && <>
         <section className="panel captures-panel" id="captures"><div className="panel-heading"><div><h2>Recent PCAP evidence</h2><p>Files stored in your private account.</p></div><div className="table-actions"><button className="outline-button" onClick={loadCaptures}>Refresh</button>{captures.some(file=>file.original_filename.toLowerCase()==='ipv4frags.pcap') && <button className="outline-button" onClick={removeSampleCaptures} disabled={uploading}>Remove test captures</button>}</div></div><div className="table-wrap"><table><thead><tr><th>FILE</th><th>FORMAT</th><th>SIZE</th><th>STATUS</th><th>UPLOADED</th><th>ACTION</th></tr></thead><tbody>{loadingCaptures ? <tr><td colSpan="6" className="empty">Loading captures…</td></tr> : captures.length ? captures.map(file=><tr key={file.id}><td><div className="alert-title">{file.original_filename}</div><div className="alert-detail">{file.id.slice(0,8)}</div></td><td className="mono">{file.capture_format.toUpperCase()}</td><td className="mono">{(file.file_size_bytes/1024/1024).toFixed(2)} MB</td><td><span className="severity low">{file.status}</span></td><td className="mono muted">{new Date(file.uploaded_at).toLocaleString()}</td><td><div className="table-actions"><button className="outline-button" onClick={()=>analyzeCapture(file)} disabled={!!analyzingId || !!deletingCaptureId}>{analyzingId===file.id ? "Analyzing…" : "Analyze"}</button><button className="outline-button" onClick={()=>deleteCapture(file)} disabled={!!deletingCaptureId || !!analyzingId} title="Delete this PCAP and its linked records">{deletingCaptureId===file.id ? "Removing…" : <><Trash2 size={14}/> Remove</>}</button></div></td></tr>) : <tr><td colSpan="6" className="empty">No PCAP evidence uploaded yet.</td></tr>}</tbody></table></div><div className="table-footer"><span>{captures.length} stored capture(s)</span><span>Private bucket · Owner-only access</span></div></section>
