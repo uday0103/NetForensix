@@ -168,8 +168,8 @@ async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[s
             "description": f"{len(sensitive_http)} HTTP request(s) targeted administrative or commonly probed paths.",
             "evidence": {"requests": sensitive_http[:20], "request_count": len(sensitive_http)},
             "confidence": 0.5,
-            "mitre_tactic": "Initial Access",
-            "mitre_technique": "T1190",
+            "mitre_tactic": "Reconnaissance",
+            "mitre_technique": "T1595.003",
         })
 
     return {
