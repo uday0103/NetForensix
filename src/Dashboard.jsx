@@ -7,17 +7,10 @@ import {
   UploadCloud, Wifi, X
 } from 'lucide-react';
 
-const initialAlerts = [
-  { id:'AL-2048', title:'Unusual DNS query volume', detail:'Repeated queries to a newly observed domain', severity:'High', source:'10.0.4.23', time:'12:42:18' },
-  { id:'AL-2047', title:'Possible port scan pattern', detail:'Sequential connection attempts across multiple ports', severity:'Medium', source:'192.168.1.84', time:'12:36:02' },
-  { id:'AL-2046', title:'Cleartext credential indicator', detail:'Potential sensitive string observed in application payload', severity:'High', source:'10.0.2.19', time:'12:21:44' },
-  { id:'AL-2045', title:'Unusual outbound data volume', detail:'Outbound transfer exceeded the configured baseline', severity:'Low', source:'10.0.1.12', time:'11:58:09' },
-];
-
 const nav = [
   { label:'Overview', icon:LayoutDashboard },
   { label:'PCAP Analysis', icon:FileSearch },
-  { label:'Alerts', icon:ShieldAlert, count:'4' },
+  { label:'Alerts', icon:ShieldAlert },
   { label:'Incidents', icon:Fingerprint },
   { label:'Network Map', icon:Network },
 ];
@@ -27,7 +20,8 @@ function App({ user, onSignOut }) {
   const [query, setQuery] = useState('');
   const [showUpload, setShowUpload] = useState(false);
   const [selectedFile, setSelectedFile] = useState(null);
-  const [alerts, setAlerts] = useState(initialAlerts);
+  const [alerts, setAlerts] = useState([]);
+  const [loadingAlerts, setLoadingAlerts] = useState(true);
   const [captures, setCaptures] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState('');
@@ -47,7 +41,30 @@ function App({ user, onSignOut }) {
     setLoadingCaptures(false);
   }
 
+  async function loadAlerts() {
+    if (!user?.id) return;
+    setLoadingAlerts(true);
+    const { data, error } = await supabase.from('alerts')
+      .select('id,title,description,severity,source_ip,destination_ip,status,created_at,rule_id,capture_id')
+      .eq('user_id', user.id)
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (error) {
+      setAnalysisError(true);
+      setAnalysisMessage('Could not load saved detections: ' + error.message);
+    } else {
+      setAlerts((data || []).map(a => ({
+        ...a,
+        detail: a.description || a.rule_id,
+        source: a.source_ip || '—',
+        time: new Date(a.created_at).toLocaleString()
+      })));
+    }
+    setLoadingAlerts(false);
+  }
+
   useEffect(() => { loadCaptures(); }, [user?.id]);
+  useEffect(() => { loadAlerts(); }, [user?.id]);
 
   async function uploadCapture() {
     setUploadMessage(''); setUploadError(false);
@@ -128,7 +145,7 @@ function App({ user, onSignOut }) {
       await supabase.from('captures').update({ status: 'analyzed' }).eq('id', capture.id).eq('user_id', user.id);
       setAnalysisResult({ ...result, analysis_id: analysis.id, alerts_saved: alertRows.length });
       setAnalysisMessage('Analysis completed. Results and detections were saved to your workspace.');
-      await loadCaptures();
+      await Promise.all([loadCaptures(), loadAlerts()]);
     } catch (error) {
       setAnalysisError(true);
       setAnalysisMessage(error.message || 'PCAP analysis failed.');
@@ -136,7 +153,7 @@ function App({ user, onSignOut }) {
       setAnalyzingId(null);
     }
   }
-  const visibleAlerts = alerts.filter(a => [a.title,a.detail,a.source,a.id].join(' ').toLowerCase().includes(query.toLowerCase()));
+  const visibleAlerts = alerts.filter(a => [a.title,a.detail,a.source,a.id,a.rule_id].join(' ').toLowerCase().includes(query.toLowerCase()));
 
   return <div className="app-shell">
     <aside className="sidebar">
@@ -175,7 +192,7 @@ function App({ user, onSignOut }) {
             <h3>Top source IPs</h3><pre className="analysis-json">{JSON.stringify(analysisResult.top_source_ips, null, 2)}</pre>
           </>}
         </section>}
-        <section className="panel alerts-panel"><div className="panel-heading alerts-heading"><div><h2>Detection queue</h2><p>Illustrative interface rows — not live detections.</p></div><div className="table-actions"><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search detections"/></div><button className="outline-button" onClick={()=>setAlerts(initialAlerts)}><ArrowDownToLine size={15}/> Reset demo</button></div></div><div className="table-wrap"><table><thead><tr><th>DETECTION</th><th>SOURCE IP</th><th>SEVERITY</th><th>TIME</th><th></th></tr></thead><tbody>{visibleAlerts.map(a=><tr key={a.id}><td><div className="alert-title">{a.title}</div><div className="alert-detail">{a.id} · {a.detail}</div></td><td className="mono">{a.source}</td><td><span className={'severity '+a.severity.toLowerCase()}>{a.severity}</span></td><td className="mono muted">{a.time}</td><td><button className="row-action" aria-label="Open alert"><ArrowUpRight size={16}/></button></td></tr>)}{visibleAlerts.length===0 && <tr><td colSpan="5" className="empty">No matching demo rows.</td></tr>}</tbody></table></div><div className="table-footer"><span>Showing {visibleAlerts.length} illustrative rows</span><span>Detection engine: <b>Not connected</b></span></div></section>
+        <section className="panel alerts-panel"><div className="panel-heading alerts-heading"><div><h2>Detection queue</h2><p>Rule-based findings saved from your PCAP analyses.</p></div><div className="table-actions"><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search detections"/></div><button className="outline-button" onClick={loadAlerts}><ArrowDownToLine size={15}/> Refresh alerts</button></div></div><div className="table-wrap"><table><thead><tr><th>DETECTION</th><th>SOURCE IP</th><th>SEVERITY</th><th>TIME</th><th></th></tr></thead><tbody>{loadingAlerts ? <tr><td colSpan="5" className="empty">Loading saved detections…</td></tr> : visibleAlerts.map(a=><tr key={a.id}><td><div className="alert-title">{a.title}</div><div className="alert-detail">{a.id} · {a.detail}</div></td><td className="mono">{a.source}</td><td><span className={'severity '+a.severity.toLowerCase()}>{a.severity}</span></td><td className="mono muted">{a.time}</td><td><button className="row-action" aria-label="Open alert"><ArrowUpRight size={16}/></button></td></tr>)}{!loadingAlerts && visibleAlerts.length===0 && <tr><td colSpan="5" className="empty">No saved detections yet. Analyze a PCAP to populate this queue.</td></tr>}</tbody></table></div><div className="table-footer"><span>Showing {visibleAlerts.length} saved detection(s)</span><span>Detection engine: <b>Scapy · Rule-based</b></span></div></section>
         <footer>NETFORENSIX <span>•</span> Turning Network Traffic into Security Intelligence <span className="footer-right">Build v0.1.0 · Development</span></footer>
       </section>
     </main>
