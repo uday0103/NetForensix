@@ -14,7 +14,7 @@ NetForensix is a web-based SOC investigation workspace for authorized PCAP/PCAPN
   - `NET-PORT-SWEEP-001`: multiple initial TCP SYN targets from one source (vertical scan heuristic).
   - `NET-HOST-SWEEP-001`: initial TCP SYNs from one source to at least 10 distinct hosts on the same destination port (horizontal scan heuristic).
   - `NET-DNS-VOLUME-001`: high DNS query-name diversity.
-  - `NET-DNS-LONG-LABEL-001`: repeated unusually long DNS labels (heuristic).
+  - `NET-DNS-LONG-LABEL-001`: repeated unusually long DNS labels (heuristic).\n  - `NET-DNS-TUNNEL-001`: at least five distinct names under one suffix with long, high-entropy leading labels (heuristic).
   - `NET-HTTP-SENSITIVE-PATH-001`: requests to sensitive/common probe paths.
 - MITRE ATT&CK tactic/technique references are attached where the heuristic mapping is appropriate.
 - Supabase-backed alert queue and incident management.
@@ -74,7 +74,7 @@ The API verifies the caller's Supabase access token against Supabase Auth before
 - The private evidence bucket accepts uploads up to 50 MB.
 - The included Render Docker service accepts captures up to 50 MB. Until Render is deployed and `VITE_ANALYSIS_API_URL` is configured in Vercel, the Vercel fallback remains limited to 4 MB. The Render free tier may spin down when idle.
 - The analysis API verifies Supabase access tokens. Production hardening should still add rate limiting, request quotas, structured audit logging, and stronger resource isolation for untrusted packet files.
-- Current detections are heuristic and intentionally limited. A finding is an investigation lead, not proof of compromise; absence of findings does not prove benign traffic.
+- Current detections are heuristic and intentionally limited. DNS tunneling detection can also flag legitimate telemetry and tracking; analyst validation is required. A finding is an investigation lead, not proof of compromise; absence of findings does not prove benign traffic.
 - JSON incident exports are evidence snapshots, not digitally signed or court-certified forensic reports.
 - Live packet capture is not performed by the browser. It requires a separately authorized endpoint sensor or network tap.
 
