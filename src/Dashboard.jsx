@@ -22,6 +22,10 @@ function App({ user, onSignOut }) {
   const [selectedFile, setSelectedFile] = useState(null);
   const [alerts, setAlerts] = useState([]);
   const [loadingAlerts, setLoadingAlerts] = useState(true);
+  const [incidents, setIncidents] = useState([]);
+  const [loadingIncidents, setLoadingIncidents] = useState(true);
+  const [incidentBusy, setIncidentBusy] = useState(null);
+  const [incidentMessage, setIncidentMessage] = useState('');
   const [captures, setCaptures] = useState([]);
   const [uploading, setUploading] = useState(false);
   const [uploadMessage, setUploadMessage] = useState('');
@@ -65,6 +69,53 @@ function App({ user, onSignOut }) {
 
   useEffect(() => { loadCaptures(); }, [user?.id]);
   useEffect(() => { loadAlerts(); }, [user?.id]);
+  useEffect(() => { loadIncidents(); }, [user?.id]);
+
+  async function loadIncidents() {
+    if (!user?.id) return;
+    setLoadingIncidents(true);
+    const { data, error } = await supabase.from('incidents')
+      .select('id,title,description,severity,status,created_at,updated_at,resolved_at')
+      .eq('user_id', user.id).order('created_at', { ascending: false }).limit(100);
+    if (error) setIncidentMessage('Could not load incidents: ' + error.message);
+    else setIncidents(data || []);
+    setLoadingIncidents(false);
+  }
+
+  async function createIncident(alert) {
+    setIncidentBusy(alert.id);
+    setIncidentMessage('');
+    try {
+      const { data: incident, error } = await supabase.from('incidents').insert({
+        user_id: user.id,
+        title: alert.title,
+        description: (alert.description || alert.detail || '') + '\\n\\nCreated from detection ' + alert.id + ' (' + alert.rule_id + ').',
+        severity: alert.severity,
+        status: 'open'
+      }).select('id').single();
+      if (error) throw error;
+      const { error: linkError } = await supabase.from('alerts').update({ incident_id: incident.id, status: 'in_progress', triaged_at: new Date().toISOString() }).eq('id', alert.id).eq('user_id', user.id);
+      if (linkError) throw linkError;
+      setIncidentMessage('Incident created and linked to detection.');
+      await Promise.all([loadAlerts(), loadIncidents()]);
+    } catch (error) {
+      setIncidentMessage('Incident creation failed: ' + error.message);
+    } finally { setIncidentBusy(null); }
+  }
+
+  async function updateIncidentStatus(incidentId, status) {
+    setIncidentBusy(incidentId);
+    try {
+      const updates = { status, updated_at: new Date().toISOString(), resolved_at: status === 'resolved' ? new Date().toISOString() : null };
+      const { error } = await supabase.from('incidents').update(updates).eq('id', incidentId).eq('user_id', user.id);
+      if (error) throw error;
+      await loadIncidents();
+    } catch (error) {
+      setIncidentMessage('Status update failed: ' + error.message);
+    } finally { setIncidentBusy(null); }
+  }
+
+
 
   async function uploadCapture() {
     setUploadMessage(''); setUploadError(false);
@@ -145,7 +196,7 @@ function App({ user, onSignOut }) {
       await supabase.from('captures').update({ status: 'analyzed' }).eq('id', capture.id).eq('user_id', user.id);
       setAnalysisResult({ ...result, analysis_id: analysis.id, alerts_saved: alertRows.length });
       setAnalysisMessage('Analysis completed. Results and detections were saved to your workspace.');
-      await Promise.all([loadCaptures(), loadAlerts()]);
+      await Promise.all([loadCaptures(), loadAlerts(), loadIncidents()]);
     } catch (error) {
       setAnalysisError(true);
       setAnalysisMessage(error.message || 'PCAP analysis failed.');
@@ -192,7 +243,19 @@ function App({ user, onSignOut }) {
             <h3>Top source IPs</h3><pre className="analysis-json">{JSON.stringify(analysisResult.top_source_ips, null, 2)}</pre>
           </>}
         </section>}
-        <section className="panel alerts-panel"><div className="panel-heading alerts-heading"><div><h2>Detection queue</h2><p>Rule-based findings saved from your PCAP analyses.</p></div><div className="table-actions"><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search detections"/></div><button className="outline-button" onClick={loadAlerts}><ArrowDownToLine size={15}/> Refresh alerts</button></div></div><div className="table-wrap"><table><thead><tr><th>DETECTION</th><th>SOURCE IP</th><th>SEVERITY</th><th>TIME</th><th></th></tr></thead><tbody>{loadingAlerts ? <tr><td colSpan="5" className="empty">Loading saved detections…</td></tr> : visibleAlerts.map(a=><tr key={a.id}><td><div className="alert-title">{a.title}</div><div className="alert-detail">{a.id} · {a.detail}</div></td><td className="mono">{a.source}</td><td><span className={'severity '+a.severity.toLowerCase()}>{a.severity}</span></td><td className="mono muted">{a.time}</td><td><button className="row-action" aria-label="Open alert"><ArrowUpRight size={16}/></button></td></tr>)}{!loadingAlerts && visibleAlerts.length===0 && <tr><td colSpan="5" className="empty">No saved detections yet. Analyze a PCAP to populate this queue.</td></tr>}</tbody></table></div><div className="table-footer"><span>Showing {visibleAlerts.length} saved detection(s)</span><span>Detection engine: <b>Scapy · Rule-based</b></span></div></section>
+        <section className="panel alerts-panel"><div className="panel-heading alerts-heading"><div><h2>Detection queue</h2><p>Rule-based findings saved from your PCAP analyses.</p></div><div className="table-actions"><div className="search-box"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Search detections"/></div><button className="outline-button" onClick={loadAlerts}><ArrowDownToLine size={15}/> Refresh alerts</button></div></div><div className="table-wrap"><table><thead><tr><th>DETECTION</th><th>SOURCE IP</th><th>SEVERITY</th><th>TIME</th><th></th></tr></thead><tbody>{loadingAlerts ? <tr><td colSpan="5" className="empty">Loading saved detections…</td></tr> : visibleAlerts.map(a=><tr key={a.id}><td><div className="alert-title">{a.title}</div><div className="alert-detail">{a.id} · {a.detail}</div></td><td className="mono">{a.source}</td><td><span className={'severity '+a.severity.toLowerCase()}>{a.severity}</span></td><td className="mono muted">{a.time}</td><td>{a.incident_id ? <span className="severity low">Linked</span> : <button className="outline-button" onClick={()=>createIncident(a)} disabled={!!incidentBusy}>{incidentBusy===a.id ? 'Creating…' : 'Create incident'}</button>}</td></tr>)}{!loadingAlerts && visibleAlerts.length===0 && <tr><td colSpan="5" className="empty">No saved detections yet. Analyze a PCAP to populate this queue.</td></tr>}</tbody></table></div><div className="table-footer"><span>Showing {visibleAlerts.length} saved detection(s)</span><span>Detection engine: <b>Scapy · Rule-based</b></span></div></section>
+        <section className="panel incidents-panel">
+          <div className="panel-heading"><div><h2>Incident management</h2><p>Track investigations created from saved detections.</p></div><button className="outline-button" onClick={loadIncidents}>Refresh incidents</button></div>
+          {incidentMessage && <div className="upload-feedback">{incidentMessage}</div>}
+          <div className="table-wrap"><table><thead><tr><th>INCIDENT</th><th>SEVERITY</th><th>STATUS</th><th>CREATED</th><th>UPDATE STATUS</th></tr></thead><tbody>
+            {loadingIncidents ? <tr><td colSpan="5" className="empty">Loading incidents…</td></tr> : incidents.length ? incidents.map(item=><tr key={item.id}>
+              <td><div className="alert-title">{item.title}</div><div className="alert-detail">{item.id.slice(0,8)} · {item.description || 'No description'}</div></td>
+              <td><span className={'severity '+item.severity}>{item.severity}</span></td><td><span className="severity low">{item.status}</span></td>
+              <td className="mono muted">{new Date(item.created_at).toLocaleString()}</td>
+              <td><select className="incident-status" value={item.status} disabled={!!incidentBusy} onChange={e=>updateIncidentStatus(item.id,e.target.value)}><option value="open">Open</option><option value="in_progress">In Progress</option><option value="resolved">Resolved</option></select></td>
+            </tr>) : <tr><td colSpan="5" className="empty">No incidents yet. Create an incident from a saved detection.</td></tr>}
+          </tbody></table></div><div className="table-footer"><span>{incidents.length} incident(s)</span><span>Owner-scoped workspace records</span></div>
+        </section>
         <footer>NETFORENSIX <span>•</span> Turning Network Traffic into Security Intelligence <span className="footer-right">Build v0.1.0 · Development</span></footer>
       </section>
     </main>
