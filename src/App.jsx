@@ -56,7 +56,7 @@ export default function App() {
   }
 
   if (loading) return <div className="auth-loading"><LoaderCircle className="spin" size={26}/><span>Loading secure workspace…</span></div>;
-  if (!isSupabaseConfigured) return <div className="auth-page"><div className="auth-card"><Brand/><div className="auth-message error"><AlertCircle size={18}/><span>Supabase is not configured. Add VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY in Vercel → Project → Settings → Environment Variables, then redeploy.</span></div></div></div>;
+  if (!isSupabaseConfigured) return <div className="auth-page"><div className="auth-card"><Brand/><div className="auth-message error"><AlertCircle size={18}/><span>Supabase configuration missing in this deployed build. Diagnostic (values are never displayed):<br/>VITE_SUPABASE_URL: {import.meta.env.VITE_SUPABASE_URL ? 'DETECTED' : 'MISSING'}<br/>VITE_SUPABASE_PUBLISHABLE_KEY: {import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ? 'DETECTED' : 'MISSING'}<br/><br/>Check that these variables are assigned to the exact Production deployment's project and redeploy.</span></div></div></div>;
   if (session) return <Dashboard user={session.user} onSignOut={() => supabase.auth.signOut()}/>;
 
   return <div className="auth-page">
