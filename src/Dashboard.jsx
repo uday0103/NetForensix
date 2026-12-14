@@ -33,6 +33,7 @@ function App({ user, onSignOut }) {
   const [selectedIncident, setSelectedIncident] = useState(null);
   const [incidentSearch, setIncidentSearch] = useState('');
   const [incidentSeverityFilter, setIncidentSeverityFilter] = useState('all');
+  const [incidentStatusFilter, setIncidentStatusFilter] = useState('all');
   const [incidentNotes, setIncidentNotes] = useState([]);
   const [investigationAlerts, setInvestigationAlerts] = useState([]);
   const [noteDraft, setNoteDraft] = useState('');
@@ -400,7 +401,8 @@ function App({ user, onSignOut }) {
   const visibleIncidents = incidents.filter(item => {
     const matchesText = [item.title,item.description,item.id].join(' ').toLowerCase().includes(incidentSearch.toLowerCase());
     const matchesSeverity = incidentSeverityFilter === 'all' || item.severity === incidentSeverityFilter;
-    return matchesText && matchesSeverity;
+    const matchesStatus = incidentStatusFilter === 'all' || item.status === incidentStatusFilter;
+    return matchesText && matchesSeverity && matchesStatus;
   });
 
   return <div className="app-shell">
@@ -469,7 +471,7 @@ function App({ user, onSignOut }) {
         <section className="panel incidents-panel" id="incidents">
           <div className="panel-heading"><div><h2>Incident management</h2><p>Track investigations created from saved detections.</p></div><button className="outline-button" onClick={loadIncidents}>Refresh incidents</button></div>
           {incidentMessage && <div className={incidentMessageError ? 'upload-feedback error' : 'upload-feedback'}>{incidentMessage}</div>}
-          <div className="incident-filters"><label className="search-box"><Search size={14}/><input value={incidentSearch} onChange={e=>setIncidentSearch(e.target.value)} placeholder="Search incidents…"/></label><select className="incident-status" value={incidentSeverityFilter} onChange={e=>setIncidentSeverityFilter(e.target.value)}><option value="all">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select></div>
+          <div className="incident-filters"><label className="search-box"><Search size={14}/><input value={incidentSearch} onChange={e=>setIncidentSearch(e.target.value)} placeholder="Search incidents…"/></label><select className="incident-status" value={incidentSeverityFilter} onChange={e=>setIncidentSeverityFilter(e.target.value)}><option value="all">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option></select><select className="incident-status" value={incidentStatusFilter} onChange={e=>setIncidentStatusFilter(e.target.value)}><option value="all">All statuses</option><option value="open">Open</option><option value="investigating">Investigating</option><option value="contained">Contained</option><option value="resolved">Resolved</option><option value="closed">Closed</option></select></div>
           <div className="table-wrap"><table><thead><tr><th>INCIDENT</th><th>SEVERITY</th><th>STATUS</th><th>CREATED</th><th>UPDATE STATUS</th></tr></thead><tbody>
             {loadingIncidents ? <tr><td colSpan="5" className="empty">Loading incidents…</td></tr> : visibleIncidents.length ? visibleIncidents.map(item=><tr key={item.id}>
               <td><div className="alert-title">{item.title}</div><div className="alert-detail">{item.id.slice(0,8)} · {item.description || 'No description'}</div><button className="text-action" onClick={()=>openInvestigation(item)}>Open investigation</button></td>
