@@ -112,4 +112,8 @@ python -m unittest discover -s backend/tests
 
 ## License
 
-To be decided.
+The project-wide license is pending a dependency-compatibility review. The backend currently depends on Scapy (GPL-2.0-only) and python-multipart (Apache-2.0). These licenses are not compatible for a combined derivative work under GPL-2.0-only, so this repository does not yet declare a project-wide license.
+
+Third-party components remain subject to their respective licenses. Do not assume this repository is available for reuse, modification, or redistribution under an open-source license until a root-level `LICENSE` file is published.
+
+The maintainer's intended direction is GPL-2.0-only while retaining Scapy. Before publishing that license, the multipart dependency and all direct dependencies and source provenance must be reviewed and any incompatible combination resolved.
