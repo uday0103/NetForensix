@@ -343,13 +343,19 @@ function App({ user, onSignOut }) {
     try {
       const { data: blob, error: downloadError } = await supabase.storage.from('pcap-evidence').download(capture.storage_path);
       if (downloadError) throw downloadError;
-      const form = new FormData();
-      form.append('file', blob, capture.original_filename);
       const { data: sessionData } = await supabase.auth.getSession();
       const accessToken = sessionData.session?.access_token;
       if (!accessToken) throw new Error('Your session expired. Please sign in again.');
       const apiBase = (import.meta.env.VITE_ANALYSIS_API_URL || '').replace(/\/$/, '');
-      const response = await fetch(apiBase ? apiBase + '/analyze' : '/api/analyze', { method: 'POST', headers: { Authorization: 'Bearer ' + accessToken }, body: form });
+      const response = await fetch(apiBase ? apiBase + '/analyze' : '/api/analyze', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer ' + accessToken,
+          'Content-Type': blob.type || 'application/octet-stream',
+          'X-Upload-Filename': encodeURIComponent(capture.original_filename)
+        },
+        body: blob
+      });
       const result = await response.json();
       if (!response.ok) throw new Error(result.detail || 'Analysis API request failed.');
       const now = new Date().toISOString();

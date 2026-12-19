@@ -2,14 +2,14 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from io import BytesIO
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 import os
 import hashlib
 import json
 import urllib.error
 import urllib.request
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from scapy.all import DNS, DNSQR, IP, IPv6, TCP, UDP, Raw, rdpcap
 from backend.detection_rules import detect_dns_tunneling, detect_horizontal_sweeps
@@ -38,7 +38,7 @@ app.add_middleware(
     allow_origins=allowed_origins,
     allow_credentials=False,
     allow_methods=["GET", "POST"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_headers=["Authorization", "Content-Type", "X-Upload-Filename"],
 )
 MAX_BYTES = 50 * 1024 * 1024
 ANALYZE_RATE_LIMIT = int(os.getenv('ANALYZE_RATE_LIMIT', '12'))
@@ -138,20 +138,36 @@ def health():
 
 @app.post("/api/analyze", include_in_schema=False)
 @app.post("/analyze")
-async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[str, Any]:
+async def analyze_pcap(request: Request) -> dict[str, Any]:
     user = require_authenticated_user(request)
     require_role(user, {"analyst", "admin"})
     client_host = request.client.host if request.client else 'unknown'
     access_token = request.headers.get('authorization', '').split(' ', 1)[1].strip()
     enforce_analysis_rate_limit(client_host, access_token)
-    name = (file.filename or "").lower()
-    if not name.endswith((".pcap", ".pcapng")):
+
+    # Accept the PCAP as the raw request body. This avoids Starlette's optional
+    # multipart parser dependency while retaining bounded, streaming reads.
+    filename_header = request.headers.get("x-upload-filename", "")
+    filename = unquote(filename_header).strip()
+    if not filename.lower().endswith((".pcap", ".pcapng")):
         raise HTTPException(400, "Only .pcap and .pcapng files are supported.")
-    content = await file.read(MAX_BYTES + 1)
+
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if int(content_length) > MAX_BYTES:
+                raise HTTPException(413, "Capture exceeds the 50 MB analysis limit.")
+        except ValueError:
+            raise HTTPException(400, "Invalid Content-Length header.")
+
+    upload = bytearray()
+    async for chunk in request.stream():
+        upload.extend(chunk)
+        if len(upload) > MAX_BYTES:
+            raise HTTPException(413, "Capture exceeds the 50 MB analysis limit.")
+    content = bytes(upload)
     if not content:
         raise HTTPException(400, "The uploaded capture is empty.")
-    if len(content) > MAX_BYTES:
-        raise HTTPException(413, "Capture exceeds the 50 MB analysis limit.")
     try:
         packets = rdpcap(BytesIO(content))
     except Exception:
@@ -268,7 +284,7 @@ async def analyze_pcap(request: Request, file: UploadFile = File(...)) -> dict[s
         })
 
     return {
-        "filename": file.filename,
+        "filename": filename,
         "packet_count": len(packets),
         "capture_bytes": len(content),
         "capture_start": datetime.fromtimestamp(min(timestamps), timezone.utc).isoformat() if timestamps else None,
